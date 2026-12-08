@@ -1,0 +1,6 @@
+{
+  "name": "vimaps-screenshots",
+  "private": true,
+  "description": "Renders ViMaps' generated map styles with MapLibre GL JS for screenshot backdrops",
+  "dependencies": { "maplibre-gl": "^5.0.0" }
+}

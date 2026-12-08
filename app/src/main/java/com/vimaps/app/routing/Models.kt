@@ -1,0 +1,90 @@
+package com.vimaps.app.routing
+
+import com.vimaps.app.data.LatLon
+
+data class Lane(val indications: List<String>, val valid: Boolean)
+
+/** One OSRM step: the maneuver at its start plus the road travelled until the next one. */
+data class RouteStep(
+    val maneuverType: String,
+    val modifier: String?,
+    val exitNumber: Int?,
+    val location: LatLon,
+    val bearingAfter: Int,
+    val name: String,
+    val ref: String?,
+    val destinations: String?,
+    val exits: String?,
+    val rotaryName: String?,
+    val distance: Double,
+    val duration: Double,
+    val lanes: List<Lane>,
+    /** Distance from the route start to this step's maneuver (m). */
+    val startDistance: Double,
+) {
+    /** "Hosur Road (NH44)" style label, or null for unnamed roads. */
+    val roadLabel: String?
+        get() = when {
+            name.isNotBlank() && !ref.isNullOrBlank() && !name.contains(ref) -> "$name (${ref.replace(";", " /")})"
+            name.isNotBlank() -> name
+            !ref.isNullOrBlank() -> ref.replace(";", " /")
+            else -> null
+        }
+}
+
+data class Route(
+    val geometry: List<LatLon>,
+    /** OpenStreetMap node id for every vertex of [geometry] (may be empty). */
+    val nodes: List<Long>,
+    val distance: Double,
+    val duration: Double,
+    val steps: List<RouteStep>,
+) {
+    val cumulative: DoubleArray by lazy { Geo.cumulative(geometry) }
+}
+
+/**
+ * An elevated road section relevant to the route.
+ * [onRoute] = true: the route goes UP and over it.
+ * [onRoute] = false: a flyover runs right above/beside the route, which stays on the road BELOW.
+ */
+data class Flyover(
+    val name: String?,
+    val startDistance: Double,
+    val endDistance: Double,
+    val onRoute: Boolean,
+    val geometry: List<LatLon>,
+    val source: String,
+) {
+    val length get() = endDistance - startDistance
+}
+
+enum class GuidanceKind { DEPART, TURN, KEEP, ROUNDABOUT, MERGE, RAMP, FLYOVER_UP, FLYOVER_DOWN, STAY_BELOW, CONTINUE, ARRIVE }
+
+/** A fully narrated instruction, shown in the step list and spoken in drive mode. */
+data class GuidanceItem(
+    val kind: GuidanceKind,
+    /** Maneuver direction used to pick an arrow icon: left, right, slight left, uturn... */
+    val direction: String?,
+    val title: String,
+    val detail: String,
+    /** Short sentence for text-to-speech. */
+    val spoken: String,
+    val atDistance: Double,
+    /** Distance travelled after this instruction before the next one. */
+    val legDistance: Double,
+    val location: LatLon,
+    val lanes: List<Lane> = emptyList(),
+    val flyover: Flyover? = null,
+)
+
+data class RoutePlan(
+    val origin: LatLon,
+    val originName: String,
+    val destination: LatLon,
+    val destinationName: String,
+    val route: Route,
+    val flyovers: List<Flyover>,
+    val guidance: List<GuidanceItem>,
+    val summary: String,
+)
