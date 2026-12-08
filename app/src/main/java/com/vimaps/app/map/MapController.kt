@@ -99,6 +99,7 @@ class MapController(private val context: Context, val map: MapLibreMap) {
     private var altPlans: List<RoutePlan> = emptyList()
     private var metro: MetroNetwork? = null
     private var metroVisible = true
+    private var currentTrip: com.vimaps.app.routing.MetroTrip? = null
     private var styleReady = false
     var onUserGesture: (() -> Unit)? = null
 
@@ -136,6 +137,7 @@ class MapController(private val context: Context, val map: MapLibreMap) {
             styleReady = true
             currentPlan?.let { showRoute(it, altPlans, animate = false) }
             showMetro(metro, metroVisible)
+            currentTrip?.let { showTrip(it, fit = false) }
             onReady()
         }
     }
@@ -146,6 +148,8 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         style.addImage(IMG_FLYOVER, flyoverBadge())
         style.addImage(IMG_LANDMARK, landmarkStar())
         style.addSource(GeoJsonSource(SRC_ALTS))
+        style.addSource(GeoJsonSource(SRC_TRIP))
+        style.addSource(GeoJsonSource(SRC_TRIP_POINTS))
         style.addSource(GeoJsonSource(SRC_METRO_LINES))
         style.addSource(GeoJsonSource(SRC_METRO_STATIONS))
         style.addSource(GeoJsonSource(SRC_LANDMARKS, FeatureCollection.fromFeatures(
@@ -259,6 +263,32 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         style.addLayer(metroStations)
         style.addLayer(metroLabels)
         style.addLayer(landmarks)
+
+        // Metro trip: rides in the line's colour, walks dotted, auto/cab legs dashed amber.
+        val tripRideCasing = LineLayer(L_TRIP_RIDE_CASING, SRC_TRIP).withProperties(
+            lineColor("#FFFFFF"), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
+            lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(10, 8f), Expression.stop(16, 16f))),
+        ).withFilter(Expression.eq(get("kind"), literal("RIDE")))
+        val tripRide = LineLayer(L_TRIP_RIDE, SRC_TRIP).withProperties(
+            lineColor(Expression.toColor(get("colour"))), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
+            lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(10, 5f), Expression.stop(16, 11f))),
+        ).withFilter(Expression.eq(get("kind"), literal("RIDE")))
+        val tripWalk = LineLayer(L_TRIP_WALK, SRC_TRIP).withProperties(
+            lineColor("#E8F0FF"), lineCap(Property.LINE_CAP_ROUND), lineWidth(4.5f), lineDasharray(arrayOf(0.1f, 1.8f)),
+        ).withFilter(Expression.any(Expression.eq(get("kind"), literal("WALK")), Expression.eq(get("kind"), literal("CHANGE"))))
+        val tripAuto = LineLayer(L_TRIP_AUTO, SRC_TRIP).withProperties(
+            lineColor(StyleFactory.FLYOVER_AMBER), lineWidth(4.5f), lineDasharray(arrayOf(2f, 1.4f)), lineOpacity(0.95f),
+        ).withFilter(Expression.eq(get("kind"), literal("AUTO")))
+        val tripStops = CircleLayer(L_TRIP_STOPS, SRC_TRIP_POINTS).withProperties(
+            circleColor("#FFFFFF"), circleStrokeColor(Expression.toColor(get("colour"))), circleStrokeWidth(3f),
+            circleRadius(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(10, 3.5f), Expression.stop(16, 7f))),
+            circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP),
+        )
+        style.addLayer(tripAuto)
+        style.addLayer(tripWalk)
+        style.addLayer(tripRideCasing)
+        style.addLayer(tripRide)
+        style.addLayer(tripStops)
         style.addLayerAbove(below, L_ROUTE)
         style.addLayerAbove(flyLine, L_BELOW)
         style.addLayer(fly3d)
@@ -434,6 +464,45 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         ))
         val v = if (visible) Property.VISIBLE else Property.NONE
         listOf(L_METRO_CASING, L_METRO, L_METRO_STATIONS, L_METRO_LABELS).forEach { style.getLayer(it)?.setProperties(visibility(v)) }
+    }
+
+    /** Draws a metro trip; null clears it. */
+    fun showTrip(trip: com.vimaps.app.routing.MetroTrip?, fit: Boolean = true) {
+        currentTrip = trip
+        val style = map.style ?: return
+        if (!styleReady) return
+        val legs = trip?.legs.orEmpty()
+        style.getSourceAs<GeoJsonSource>(SRC_TRIP)?.setGeoJson(FeatureCollection.fromFeatures(
+            legs.filter { it.path.size >= 2 }.map { leg ->
+                Feature.fromGeometry(leg.path.toLineString()).also {
+                    it.addStringProperty("kind", leg.kind.name)
+                    it.addStringProperty("colour", leg.lineColour ?: "#8F6BFF")
+                }
+            },
+        ))
+        val pts = ArrayList<Feature>()
+        legs.filter { it.kind == com.vimaps.app.routing.TripLegKind.RIDE }.forEach { leg ->
+            listOf(leg.from, leg.to).forEach { p ->
+                pts += Feature.fromGeometry(Point.fromLngLat(p.lon, p.lat)).also { it.addStringProperty("colour", leg.lineColour ?: "#8F6BFF") }
+            }
+        }
+        style.getSourceAs<GeoJsonSource>(SRC_TRIP_POINTS)?.setGeoJson(FeatureCollection.fromFeatures(pts))
+        // Start and destination markers.
+        val ends = if (trip == null || legs.isEmpty()) emptyList() else listOf(
+            Feature.fromGeometry(Point.fromLngLat(legs.first().from.lon, legs.first().from.lat)).also { it.addStringProperty("icon", IMG_ORIGIN) },
+            Feature.fromGeometry(Point.fromLngLat(legs.last().to.lon, legs.last().to.lat)).also { it.addStringProperty("icon", IMG_DEST) },
+        )
+        if (trip != null) style.getSourceAs<GeoJsonSource>(SRC_POINTS)?.setGeoJson(FeatureCollection.fromFeatures(ends))
+        if (trip != null && fit) {
+            stopOrbit()
+            showDestinationPreview(null)
+            val b = LatLngBounds.Builder()
+            legs.flatMap { it.path }.forEach { b.include(LatLng(it.lat, it.lon)) }
+            runCatching { b.build() }.getOrNull()?.let { bounds ->
+                val pos = map.getCameraForLatLngBounds(bounds, intArrayOf(120, 420, 120, 900)) ?: return@let
+                map.animateCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(pos).tilt(35.0).bearing(0.0).build()), 1800)
+            }
+        }
     }
 
     /** The alternative route under a tap, if any. */
@@ -760,5 +829,12 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         private const val L_METRO_STATIONS = "vm-metro-stations"
         private const val L_METRO_LABELS = "vm-metro-labels"
         private const val L_LANDMARKS = "vm-landmarks"
+        private const val SRC_TRIP = "vm-trip"
+        private const val SRC_TRIP_POINTS = "vm-trip-points"
+        private const val L_TRIP_RIDE = "vm-trip-ride"
+        private const val L_TRIP_RIDE_CASING = "vm-trip-ride-casing"
+        private const val L_TRIP_WALK = "vm-trip-walk"
+        private const val L_TRIP_AUTO = "vm-trip-auto"
+        private const val L_TRIP_STOPS = "vm-trip-stops"
     }
 }

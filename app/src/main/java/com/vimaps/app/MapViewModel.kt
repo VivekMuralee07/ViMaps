@@ -16,6 +16,8 @@ import com.vimaps.app.map.OfflineMaps
 import com.vimaps.app.nav.NavSession
 import com.vimaps.app.nav.NavigationService
 import com.vimaps.app.routing.RouteChoice
+import com.vimaps.app.routing.MetroRouter
+import com.vimaps.app.routing.TravelMode
 import com.vimaps.app.util.SunTimes
 import com.vimaps.app.map.MapMode
 import com.vimaps.app.routing.BridgeLine
@@ -57,6 +59,8 @@ sealed interface MapCommand {
     data class ShowRoute(val plan: RoutePlan, val alternatives: List<RoutePlan> = emptyList(), val fit: Boolean = true) : MapCommand
     data class FocusGuidance(val item: GuidanceItem) : MapCommand
     data object ClearRoute : MapCommand
+    /** Draw a metro trip (null clears it). */
+    data class ShowTrip(val trip: com.vimaps.app.routing.MetroTrip?) : MapCommand
     data object StartFlyThrough : MapCommand
     data object StopFlyThrough : MapCommand
     data class Pitch(val pitch: Double) : MapCommand
@@ -309,7 +313,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         val originPlace = s.origin
             ?: s.myLocation?.takeIf { Bengaluru.contains(it) }?.let { Place("Your location", "GPS", it, Place.Category.CUSTOM) }
             ?: Bengaluru.DEFAULT_ORIGIN
-        _state.update { it.copy(routing = true, error = null, sheet = Sheet.ROUTE) }
+        _state.update { it.copy(routing = true, error = null, sheet = Sheet.ROUTE, selectedLeg = null) }
+        tripEnds = originPlace to dest
+        computeTrip()
         viewModelScope.launch {
             try {
                 val plans = withContext(Dispatchers.IO) {
@@ -335,9 +341,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
                     it.copy(routing = false, plans = plans, planIndex = pick, plan = plan, selectedGuidance = null,
                         origin = s.origin ?: if (originPlace.name == "Your location") null else originPlace)
                 }
-                send(MapCommand.ShowRoute(plan, plans - plan))
+                if (_state.value.travelMode == TravelMode.DRIVE || navigator != null) send(MapCommand.ShowRoute(plan, plans - plan))
             } catch (e: Exception) {
-                _state.update { it.copy(routing = false, error = "Couldn't find a route: ${e.message ?: "network error"}") }
+                // The metro option doesn't need the road router; only complain in Drive mode.
+                if (_state.value.travelMode == TravelMode.METRO && _state.value.trip != null) _state.update { it.copy(routing = false) }
+                else _state.update { it.copy(routing = false, error = "Couldn't find a route: ${e.message ?: "network error"}") }
             }
         }
     }
@@ -347,7 +355,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         when (s.sheet) {
             Sheet.ROUTE -> {
                 send(MapCommand.StopFlyThrough); send(MapCommand.ClearRoute)
-                _state.update { it.copy(sheet = Sheet.PLACE, plan = null, plans = emptyList(), planIndex = 0, flyThroughAt = null, selectedGuidance = null, stepsExpanded = false) }
+                send(MapCommand.ShowTrip(null))
+                _state.update { it.copy(sheet = Sheet.PLACE, plan = null, plans = emptyList(), planIndex = 0, flyThroughAt = null, selectedGuidance = null, stepsExpanded = false, trip = null, tripMessage = null, selectedLeg = null) }
                 s.selectedPlace?.let { send(MapCommand.PreviewDestination(it.location)) }
             }
             Sheet.PLACE -> {
@@ -387,6 +396,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
 
     override fun onStartNavigation() {
         val plan = _state.value.plan ?: return
+        if (_state.value.travelMode == TravelMode.METRO) return
         val resumed = navigator != null
         navigator = Navigator(plan)
         send(MapCommand.StopFlyThrough)
@@ -452,6 +462,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
 
     override fun onArrivalDone() {
         send(MapCommand.ClearRoute)
+        send(MapCommand.ShowTrip(null))
         _state.update {
             it.copy(arrivedAt = null, sheet = Sheet.NONE, plan = null, plans = emptyList(), planIndex = 0,
                 selectedPlace = null, query = "", origin = null, selectedGuidance = null)
@@ -560,16 +571,70 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         if (on) applyAutoNight()
     }
 
+    private var metroLoading = false
+
     private fun loadMetro() {
+        if (metroLoading) return
+        metroLoading = true
         viewModelScope.launch {
             val cached = withContext(Dispatchers.IO) { metroRepo.cached() }
-            if (cached != null) _state.update { it.copy(metro = cached) }
+            if (cached != null) { _state.update { it.copy(metro = cached) }; computeTrip() }
             if (cached == null || metroRepo.isStale()) {
-                withContext(Dispatchers.IO) { runCatching { metroRepo.fetch() } }.onSuccess { net ->
-                    if (!net.isEmpty) _state.update { it.copy(metro = net) }
-                }
+                val r = withContext(Dispatchers.IO) { runCatching { metroRepo.fetch() } }
+                r.onSuccess { net -> if (!net.isEmpty) { _state.update { it.copy(metro = net) }; computeTrip() } }
+                if (_state.value.metro == null) computeTrip(failed = true)
             }
+            metroLoading = false
         }
+    }
+
+    // ------------------------------------------------------ metro directions
+
+    private var tripEnds: Pair<Place, Place>? = null
+
+    /** Works out the metro option for the current From/To (instant, on the phone). */
+    private fun computeTrip(failed: Boolean = false) {
+        val (from, to) = tripEnds ?: return
+        if (_state.value.sheet != Sheet.ROUTE && _state.value.sheet != Sheet.NAVIGATING) return
+        val net = _state.value.metro
+        if (net == null) {
+            _state.update {
+                it.copy(trip = null, tripMessage = if (failed) "Couldn't download the Namma Metro map. Check your internet connection, then switch to Metro again."
+                    else "Loading Namma Metro stations…")
+            }
+            if (!failed) loadMetro()
+            return
+        }
+        viewModelScope.launch {
+            val trip = withContext(Dispatchers.Default) { runCatching { MetroRouter(net).plan(from.location, from.name, to.location, to.name) }.getOrNull() }
+            _state.update {
+                it.copy(trip = trip, selectedLeg = null,
+                    tripMessage = if (trip == null) "No metro route found: the metro line data is incomplete for this trip." else null)
+            }
+            if (_state.value.travelMode == TravelMode.METRO && _state.value.sheet == Sheet.ROUTE) send(MapCommand.ShowTrip(trip))
+        }
+    }
+
+    override fun onTravelMode(mode: TravelMode) {
+        val s = _state.value
+        if (mode == s.travelMode) return
+        send(MapCommand.StopFlyThrough)
+        _state.update { it.copy(travelMode = mode, flyThroughAt = null, selectedLeg = null, selectedGuidance = null) }
+        if (mode == TravelMode.METRO) {
+            send(MapCommand.ClearRoute)
+            if (s.trip != null) send(MapCommand.ShowTrip(s.trip)) else computeTrip()
+        } else {
+            send(MapCommand.ShowTrip(null))
+            s.plan?.let { send(MapCommand.ShowRoute(it, s.plans - it)) }
+        }
+    }
+
+    override fun onTripLegTap(index: Int) {
+        val leg = _state.value.trip?.legs?.getOrNull(index) ?: return
+        _state.update { it.copy(selectedLeg = index) }
+        val mid = leg.path[leg.path.size / 2]
+        send(MapCommand.FlyTo(CameraSpec(if (leg.path.size > 2) mid else leg.from, if (leg.kind == com.vimaps.app.routing.TripLegKind.RIDE) 13.6 else 16.2, 50.0, 0.0)))
+        speak(leg.title)
     }
 
     // --------------------------------------------------------- offline map

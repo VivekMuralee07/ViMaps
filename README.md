@@ -7,9 +7,9 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 |---|---|---|---|---|---|
 | ![](docs/screenshots/0_splash.png) | ![](docs/screenshots/1_opening_photo_3d.png) | ![](docs/screenshots/2_opening_city_3d.png) | ![](docs/screenshots/3_opening_night_3d.png) | ![](docs/screenshots/4_route_flyover.png) | ![](docs/screenshots/5_tapped_place.png) |
 
-| Route options | Saved places | Driving (Re-centre) | Arrived | Settings & offline map |
-|---|---|---|---|---|
-| ![](docs/screenshots/8_route_options.png) | ![](docs/screenshots/9_saved_places.png) | ![](docs/screenshots/10_navigating.png) | ![](docs/screenshots/11_arrived.png) | ![](docs/screenshots/12_settings_offline.png) |
+| Route options | Metro directions | Full-screen 3D preview | Saved places | Driving (Re-centre) | Arrived | Settings & offline map |
+|---|---|---|---|---|---|---|
+| ![](docs/screenshots/8_route_options.png) | ![](docs/screenshots/13_metro_directions.png) | ![](docs/screenshots/14_3d_preview_full_screen.png) | ![](docs/screenshots/9_saved_places.png) | ![](docs/screenshots/10_navigating.png) | ![](docs/screenshots/11_arrived.png) | ![](docs/screenshots/12_settings_offline.png) |
 
 ## Features
 
@@ -39,7 +39,7 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 - Animated splash: a skyline rises, the pin drops in with a bounce and a flyover arc draws itself.
 - Frosted-glass controls, sheets that slide in, and a route line that draws itself with a gradient and a glow.
 - Tapping a step flies the camera to it and pulses a ring around the spot.
-- **3D preview** flies a low chase camera along the whole route, lifting the camera higher on flyovers.
+- **3D preview** flies a low chase camera along the whole route, lifting the camera higher on flyovers. It plays full screen: the route sheet, buttons and the phone's status bar are hidden, leaving only a small progress card at the bottom.
 - **Drive mode** follows your GPS position, speaks directions in Indian English using the phone's built-in voice (works offline), and reroutes when you leave the route.
 - The 3D preview camera eases in and out, looks ahead into turns and rises smoothly onto flyovers. Famous landmarks have gold star markers.
 
@@ -51,6 +51,12 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 **Route options (new in 1.0.5)**
 - Up to three routes, each showing time, distance, flyover count and the main road it uses. Tap a card, or tap a grey line on the map, to pick it.
 - Preference: **Fastest**, **More flyovers** or **Fewer flyovers**. The router cannot be told to avoid flyovers, so "Fewer flyovers" picks the option with the least flyover distance among routes at most 25% slower than the fastest.
+
+**Metro directions (new in 1.0.6)**
+- The route sheet has **Drive** and **Metro** tabs. Metro gives door-to-door directions: walk to the station, which line to board and in which direction ("Purple Line towards …"), how many stops, where to change lines, and the walk at the end.
+- If no station is within about 1.5 km, it suggests an auto or cab for that part instead. For short trips it says walking is quicker.
+- Each step can be tapped to show it on the map. Rides are drawn in the line's colour, walks as dotted lines.
+- Times are estimates from typical metro speeds and waits; there is no live timetable. The station order comes from OpenStreetMap, downloaded once and cached.
 
 **Saved places (new in 1.0.5)**
 - Save any place with the star, or set it as Home or Work. Home and Work chips sit on the main screen.
@@ -131,6 +137,7 @@ The MapLibre native GL map can't render inside the JVM screenshot tool. So the s
 | Voice | Android text-to-speech | `LocationTracker.kt` |
 | Background navigation | Android foreground service | `nav/NavigationService.kt` |
 | Metro lines | Overpass API (OpenStreetMap) | `data/Metro.kt` |
+| Metro directions | Calculated on the phone | `routing/MetroRouter.kt` |
 | Offline map | MapLibre OfflineManager | `map/OfflineMaps.kt` |
 | Saved places & settings | On the phone (SharedPreferences) | `data/SavedPlaces.kt` |
 | Sunset time | Calculated on the phone | `util/SunTimes.kt` |
