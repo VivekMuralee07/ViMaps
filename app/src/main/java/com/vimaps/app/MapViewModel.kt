@@ -19,10 +19,12 @@ import com.vimaps.app.routing.RouteNarrator
 import com.vimaps.app.routing.RoutePlan
 import com.vimaps.app.ui.MapActions
 import com.vimaps.app.ui.NavUi
+import com.vimaps.app.ui.SearchStatus
 import com.vimaps.app.ui.Sheet
 import com.vimaps.app.ui.UiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -68,24 +70,75 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     override fun onSplashFinished() = _state.update { it.copy(showSplash = false) }
 
     override fun onQueryChange(q: String) {
-        _state.update { it.copy(query = q, suggestions = Bengaluru.search(q)) }
+        // Typing always (re)opens the results, even if the box never lost focus.
+        _state.update {
+            it.copy(
+                query = q, searchActive = true, suggestions = Bengaluru.search(q),
+                searchStatus = if (q.trim().length >= 3) SearchStatus.SEARCHING else SearchStatus.IDLE,
+            )
+        }
         searchJob?.cancel()
-        if (q.length < 3) return
+        if (q.trim().length < 3) return
         searchJob = viewModelScope.launch {
             delay(350)
-            val remote = withContext(Dispatchers.IO) { runCatching { geocoder.search(q) }.getOrDefault(emptyList()) }
-            _state.update { s ->
-                if (s.query != q) s else s.copy(suggestions = (Bengaluru.search(q, 3) + remote).distinctBy { it.name }.take(8))
+            val photon = withContext(Dispatchers.IO) { runCatching { geocoder.photon(q.trim()) } }
+            var remote = photon.getOrDefault(emptyList())
+            var unreachable = photon.isFailure
+            if (photon.isFailure) {
+                // Photon down or blocked on this network: fall back to Nominatim once typing pauses.
+                delay(900)
+                val nom = withContext(Dispatchers.IO) { runCatching { geocoder.nominatim(q.trim()) } }
+                remote = nom.getOrDefault(emptyList())
+                unreachable = nom.isFailure
             }
+            publishResults(q, remote, unreachable)
+        }
+    }
+
+    override fun onSearchSubmit() {
+        val q = _state.value.query.trim()
+        if (q.isEmpty()) return
+        searchJob?.cancel()
+        _state.update { it.copy(searchActive = true, searchStatus = SearchStatus.SEARCHING) }
+        searchJob = viewModelScope.launch {
+            // Ask both services in parallel for the most complete answer.
+            val (photon, nom) = withContext(Dispatchers.IO) {
+                val a = async { runCatching { geocoder.photon(q) } }
+                val b = async { runCatching { geocoder.nominatim(q) } }
+                a.await() to b.await()
+            }
+            val remote = nom.getOrDefault(emptyList()) + photon.getOrDefault(emptyList())
+            publishResults(_state.value.query, remote, photon.isFailure && nom.isFailure)
+        }
+    }
+
+    private fun publishResults(q: String, remote: List<Place>, unreachable: Boolean) {
+        _state.update { s ->
+            if (s.query != q) return@update s
+            val merged = (Bengaluru.search(q, 3) + remote)
+                .distinctBy { it.name.lowercase() + "@" + (it.location.lat * 500).toInt() + "," + (it.location.lon * 500).toInt() }
+                .take(10)
+            s.copy(
+                suggestions = merged,
+                searchStatus = when {
+                    merged.isNotEmpty() -> SearchStatus.IDLE
+                    unreachable -> SearchStatus.UNREACHABLE
+                    else -> SearchStatus.NO_RESULTS
+                },
+            )
         }
     }
 
     override fun onSearchActive(active: Boolean) = _state.update {
-        it.copy(searchActive = active, suggestions = if (active) Bengaluru.search(it.query) else it.suggestions)
+        it.copy(
+            searchActive = active,
+            suggestions = if (active && it.suggestions.isEmpty()) Bengaluru.search(it.query) else it.suggestions,
+        )
     }
 
     override fun onPlaceChosen(place: Place) {
-        _state.update { it.copy(selectedPlace = place, query = place.name, searchActive = false, sheet = Sheet.PLACE) }
+        searchJob?.cancel()
+        _state.update { it.copy(selectedPlace = place, query = place.name, searchActive = false, searchStatus = SearchStatus.IDLE, sheet = Sheet.PLACE) }
         send(MapCommand.PreviewDestination(place.location))
     }
 

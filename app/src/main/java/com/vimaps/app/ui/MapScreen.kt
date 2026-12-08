@@ -68,6 +68,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -131,8 +135,8 @@ fun MapScreen(
                     1 -> FlyThroughHud(state, actions)
                     else -> Column {
                         SearchBar(state, actions)
-                        AnimatedVisibility(state.searchActive && state.suggestions.isNotEmpty()) {
-                            Suggestions(state.suggestions, actions)
+                        AnimatedVisibility(state.searchActive && (state.suggestions.isNotEmpty() || state.query.isNotBlank())) {
+                            Suggestions(state, actions)
                         }
                         AnimatedVisibility(!state.searchActive && state.sheet == Sheet.NONE) {
                             Column {
@@ -200,6 +204,10 @@ fun MapScreen(
 
 @Composable
 private fun SearchBar(state: UiState, actions: MapActions) {
+    val focus = LocalFocusManager.current
+    // Drop keyboard focus whenever search closes (place picked, ✕, sheet opened), so the
+    // next tap on the box reliably opens search again.
+    LaunchedEffect(state.searchActive) { if (!state.searchActive) focus.clearFocus() }
     Glass(Modifier.padding(horizontal = 14.dp).fillMaxWidth().height(58.dp), shape = RoundedCornerShape(29.dp)) {
         Row(Modifier.fillMaxSize().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(42.dp).clip(CircleShape).background(VM.Accent), contentAlignment = Alignment.Center) {
@@ -216,6 +224,8 @@ private fun SearchBar(state: UiState, actions: MapActions) {
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = VM.Text),
                     cursorBrush = SolidColor(VM.Teal),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { actions.onSearchSubmit() }),
                     modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) actions.onSearchActive(true) },
                 )
             }
@@ -289,10 +299,10 @@ private fun QuickChips(actions: MapActions) {
 }
 
 @Composable
-private fun Suggestions(list: List<Place>, actions: MapActions) {
+private fun Suggestions(state: UiState, actions: MapActions) {
     Glass(Modifier.padding(14.dp).fillMaxWidth()) {
-        Column(Modifier.padding(vertical = 6.dp)) {
-            list.forEach { p ->
+        LazyColumn(Modifier.heightIn(max = 440.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
+            items(state.suggestions) { p ->
                 Row(
                     Modifier.fillMaxWidth().clickable { actions.onPlaceChosen(p) }.padding(horizontal = 16.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -303,11 +313,33 @@ private fun Suggestions(list: List<Place>, actions: MapActions) {
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text(p.name, color = VM.Text, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(p.area, color = VM.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                        Text(p.area, color = VM.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
+            if (state.query.isNotBlank()) item { SearchStatusRow(state, actions) }
         }
+    }
+}
+
+@Composable
+private fun SearchStatusRow(state: UiState, actions: MapActions) {
+    val (text, color) = when (state.searchStatus) {
+        SearchStatus.SEARCHING -> "Searching Bengaluru…" to VM.Teal.copy(alpha = 0.6f + 0.4f * pulse(700))
+        SearchStatus.NO_RESULTS -> "No places found for \"${state.query.trim()}\". Try another spelling, or long-press the map to drop a pin." to VM.TextDim
+        SearchStatus.UNREACHABLE -> "Can't reach the search service. Check your internet connection, then tap to retry." to VM.Rose
+        SearchStatus.IDLE -> "Search all of Bengaluru for \"${state.query.trim()}\"" to VM.Teal
+    }
+    Row(
+        Modifier.fillMaxWidth().clickable(enabled = state.searchStatus != SearchStatus.SEARCHING) { actions.onSearchSubmit() }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(36.dp).clip(CircleShape).background(color.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.Search, null, tint = color, modifier = Modifier.size(18.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(text, color = color, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

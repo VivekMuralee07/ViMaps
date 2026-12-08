@@ -8,6 +8,9 @@ import com.vimaps.app.routing.RoutePlan
 
 enum class Sheet { NONE, PLACE, ROUTE, NAVIGATING }
 
+/** What the search box is doing, shown as a status row under the results. */
+enum class SearchStatus { IDLE, SEARCHING, NO_RESULTS, UNREACHABLE }
+
 data class NavUi(
     val nextIndex: Int,
     val distanceToNext: Double,
@@ -23,6 +26,7 @@ data class UiState(
     val query: String = "",
     val searchActive: Boolean = false,
     val suggestions: List<Place> = emptyList(),
+    val searchStatus: SearchStatus = SearchStatus.IDLE,
     val selectedPlace: Place? = null,
     val origin: Place? = null,
     val myLocation: LatLon? = null,
@@ -47,6 +51,8 @@ interface MapActions {
     fun onSplashFinished() {}
     fun onQueryChange(q: String) {}
     fun onSearchActive(active: Boolean) {}
+    /** Keyboard Search key, or the "Search all of Bengaluru" row. */
+    fun onSearchSubmit() {}
     fun onPlaceChosen(place: Place) {}
     fun onDirections() {}
     fun onChooseOrigin(place: Place?) {}

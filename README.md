@@ -73,7 +73,7 @@ The MapLibre native GL map can't render inside the JVM screenshot tool. So the s
 | Routing | Public [OSRM](https://project-osrm.org) demo server | `routing/OsrmClient.kt` |
 | Flyover detection | [Overpass API](https://overpass-api.de), with fallbacks (see below) | `routing/FlyoverDetector.kt` |
 | Directions text | ViMaps | `routing/RouteNarrator.kt` |
-| Search | [Photon](https://photon.komoot.io) limited to Bengaluru, plus a built-in landmark list | `routing/Geocoder.kt`, `data/Bengaluru.kt` |
+| Search | [Photon](https://photon.komoot.io) while typing; [Nominatim](https://nominatim.openstreetmap.org) on the Search key or when Photon is unreachable; plus a built-in landmark list. All limited to Bengaluru | `routing/Geocoder.kt`, `data/Bengaluru.kt` |
 | Voice | Android text-to-speech | `LocationTracker.kt` |
 
 ### Flyover detection
