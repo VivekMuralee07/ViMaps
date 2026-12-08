@@ -9,6 +9,9 @@ import com.vimaps.app.routing.RoutePlan
 enum class Sheet { NONE, PLACE, ROUTE, NAVIGATING }
 
 /** What the search box is doing, shown as a status row under the results. */
+/** Which field the search box is filling in. */
+enum class SearchTarget { DESTINATION, ORIGIN }
+
 enum class SearchStatus { IDLE, SEARCHING, NO_RESULTS, UNREACHABLE }
 
 data class NavUi(
@@ -27,6 +30,7 @@ data class UiState(
     val searchActive: Boolean = false,
     val suggestions: List<Place> = emptyList(),
     val searchStatus: SearchStatus = SearchStatus.IDLE,
+    val searchTarget: SearchTarget = SearchTarget.DESTINATION,
     val selectedPlace: Place? = null,
     val origin: Place? = null,
     val myLocation: LatLon? = null,
@@ -42,6 +46,13 @@ data class UiState(
     val stepsExpanded: Boolean = false,
     val greeting: String = "Namaskara, Bengaluru",
 ) {
+    /** What the From field shows: the chosen start, your GPS position, or the fallback start. */
+    val originLabel: String
+        get() = origin?.name ?: when {
+            myLocation != null && com.vimaps.app.data.Bengaluru.contains(myLocation) -> "Your location"
+            else -> com.vimaps.app.data.Bengaluru.DEFAULT_ORIGIN.name + " (no GPS)"
+        }
+
     val currentGuidance: GuidanceItem?
         get() = plan?.guidance?.getOrNull(nav?.nextIndex ?: selectedGuidance ?: -1)
 }
@@ -56,6 +67,12 @@ interface MapActions {
     fun onPlaceChosen(place: Place) {}
     fun onDirections() {}
     fun onChooseOrigin(place: Place?) {}
+    /** Start typing into the From or To field. */
+    fun onEditField(target: SearchTarget) {}
+    /** "Your location" row in the From search. */
+    fun onUseMyLocation() {}
+    /** Swap From and To. */
+    fun onSwapEnds() {}
     fun onCloseSheet() {}
     fun onGuidanceTap(index: Int) {}
     fun onToggleSteps() {}

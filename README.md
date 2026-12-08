@@ -16,6 +16,7 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 - The app opens with a camera sweep onto Vidhana Soudha and Cubbon Park, then slowly circles the view until you touch the map.
 
 **Tap and search**
+- Choose any starting point: the From / To panel lets you search for either end, start from "Your location", or swap the two.
 - Tap any shop, bus stop, park, road or building on the map to open its card with a Directions button. The address is filled in from Nominatim a moment later.
 - Search shows instant results from landmarks and from places already loaded on the map. Online results then come from Photon, or from Nominatim if Photon is down or finds nothing.
 

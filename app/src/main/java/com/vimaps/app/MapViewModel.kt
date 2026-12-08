@@ -20,6 +20,7 @@ import com.vimaps.app.routing.RoutePlan
 import com.vimaps.app.ui.MapActions
 import com.vimaps.app.ui.NavUi
 import com.vimaps.app.ui.SearchStatus
+import com.vimaps.app.ui.SearchTarget
 import com.vimaps.app.ui.Sheet
 import com.vimaps.app.ui.UiState
 import kotlinx.coroutines.Dispatchers
@@ -144,11 +145,61 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     override fun onSearchActive(active: Boolean) = _state.update {
         it.copy(
             searchActive = active,
+            // Closing the search always returns the box to the destination field.
+            searchTarget = if (active) it.searchTarget else SearchTarget.DESTINATION,
+            query = if (!active && it.searchTarget == SearchTarget.ORIGIN) it.selectedPlace?.name.orEmpty() else it.query,
             suggestions = if (active && it.suggestions.isEmpty()) Bengaluru.search(it.query) else it.suggestions,
         )
     }
 
-    override fun onPlaceChosen(place: Place) = selectPlace(place, fly = true)
+    override fun onPlaceChosen(place: Place) {
+        val s = _state.value
+        when {
+            s.searchTarget == SearchTarget.ORIGIN -> chooseOriginFromSearch(place)
+            // New destination typed into the To field of a route: recalculate right away.
+            s.sheet == Sheet.ROUTE -> {
+                searchJob?.cancel()
+                _state.update { it.copy(selectedPlace = place, query = place.name, searchActive = false, searchStatus = SearchStatus.IDLE) }
+                onDirections()
+            }
+            else -> selectPlace(place, fly = true)
+        }
+    }
+
+    private fun chooseOriginFromSearch(place: Place?) {
+        searchJob?.cancel()
+        _state.update {
+            it.copy(
+                origin = place, searchTarget = SearchTarget.DESTINATION, searchActive = false,
+                searchStatus = SearchStatus.IDLE, query = it.selectedPlace?.name.orEmpty(),
+            )
+        }
+        val s = _state.value
+        // With a destination already picked, go straight to the route from the new start.
+        if (s.selectedPlace != null && (s.sheet == Sheet.ROUTE || s.sheet == Sheet.PLACE)) onDirections()
+    }
+
+    override fun onEditField(target: SearchTarget) {
+        searchJob?.cancel()
+        _state.update {
+            it.copy(
+                searchTarget = target, searchActive = true, query = "",
+                suggestions = Bengaluru.search(""), searchStatus = SearchStatus.IDLE,
+            )
+        }
+    }
+
+    override fun onUseMyLocation() = chooseOriginFromSearch(null)
+
+    override fun onSwapEnds() {
+        val s = _state.value
+        val dest = s.selectedPlace ?: return
+        val start = s.origin
+            ?: s.myLocation?.takeIf { Bengaluru.contains(it) }?.let { Place("Your location", "GPS", it, Place.Category.CUSTOM) }
+            ?: Bengaluru.DEFAULT_ORIGIN
+        _state.update { it.copy(origin = dest, selectedPlace = start, query = start.name) }
+        if (s.sheet == Sheet.ROUTE) onDirections() else send(MapCommand.PreviewDestination(start.location))
+    }
 
     private fun selectPlace(place: Place, fly: Boolean) {
         searchJob?.cancel()
@@ -197,7 +248,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         val dest = s.selectedPlace ?: return
         val originPlace = s.origin
             ?: s.myLocation?.takeIf { Bengaluru.contains(it) }?.let { Place("Your location", "GPS", it, Place.Category.CUSTOM) }
-            ?: Bengaluru.places.first { it.name.startsWith("KSR") }
+            ?: Bengaluru.DEFAULT_ORIGIN
         _state.update { it.copy(routing = true, error = null, sheet = Sheet.ROUTE) }
         viewModelScope.launch {
             try {
