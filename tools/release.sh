@@ -22,7 +22,8 @@ for abi in arm64-v8a armeabi-v7a x86_64 universal; do
 done
 # Refuse to publish anything not signed with the release key.
 CERT=$(grep -E '^storeFile=' signing/keystore.properties | cut -d= -f2)
-"$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs "$DIST/ViMaps-$VERSION-arm64-v8a.apk" | grep -q "CN=ViMaps" \
+APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
+"$APKSIGNER" verify --print-certs "$DIST/ViMaps-$VERSION-arm64-v8a.apk" | grep -q "CN=ViMaps" \
   || { echo "APK isn't signed with the ViMaps release key ($CERT)"; exit 1; }
 
 echo "Creating release v$VERSION…"
