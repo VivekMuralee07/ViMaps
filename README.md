@@ -57,6 +57,16 @@ How it works:
 - To use the key on another machine, put both files in `signing/`.
 - Alternatively, set the `VIMAPS_KEYSTORE`, `VIMAPS_KEYSTORE_PASSWORD`, `VIMAPS_KEY_ALIAS` and `VIMAPS_KEY_PASSWORD` environment variables.
 
+**Publishing an update with GitHub Actions** (recommended):
+1. One-time setup: go to *Settings → Secrets and variables → Actions → New repository secret* and add four secrets:
+   - `VIMAPS_KEYSTORE_BASE64`: the contents of `VIMAPS_KEYSTORE_BASE64.txt`, which is the keystore encoded as text.
+   - `VIMAPS_KEYSTORE_PASSWORD` and `VIMAPS_KEY_PASSWORD`: the passwords from `keystore.properties`.
+   - `VIMAPS_KEY_ALIAS`: `vimaps`.
+2. For each release, bump `versionCode` and `versionName` in `app/build.gradle.kts`.
+3. Open *Actions → Release → Run workflow* and type what's new.
+
+The workflow runs the tests and builds the APKs. It checks they are signed with the ViMaps key, then publishes the release, and installed apps offer it as an update.
+
 **One-time switch:** builds up to 1.0.3 were signed with a temporary debug key. Uninstall that version once and install 1.0.4. From then on, updates install over the app from inside ViMaps.
 
 ## Build
