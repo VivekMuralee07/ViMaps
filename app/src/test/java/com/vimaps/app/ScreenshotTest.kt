@@ -165,11 +165,13 @@ class ScreenshotTest {
     @Test fun metroDirections() {
         val from = Bengaluru.places.first { it.name == "Vidhana Soudha" }
         val to = Bengaluru.places.first { it.name == "Lalbagh Botanical Garden" }
-        val trip = com.vimaps.app.routing.MetroRouter(TestMetro.network).plan(from.location, from.name, to.location, to.name)
+        val raw = com.vimaps.app.routing.MetroRouter(TestMetro.network).plan(from.location, from.name, to.location, to.name)!!
+        val trip = com.vimaps.app.routing.TimetableTrip.apply(raw, timetable, java.time.LocalDate.of(2026, 12, 8), 9 * 3600 + 5 * 60)
         shot(
             "13_metro_directions", "city_3d",
             UiState(showSplash = false, mode = MapMode.CITY_3D, sheet = Sheet.ROUTE, selectedPlace = to, origin = from,
-                travelMode = com.vimaps.app.routing.TravelMode.METRO, trip = trip, selectedLeg = 1),
+                travelMode = com.vimaps.app.routing.TravelMode.METRO, trip = trip, selectedLeg = 1,
+                metroAlerts = listOf(com.vimaps.app.data.MetroAlert("a", "Purple Line: trains running 5–10 minutes late due to a technical issue near Trinity.", "", listOf("PURPLE"), emptyList(), null, null))),
         )
     }
 
@@ -214,5 +216,38 @@ class ScreenshotTest {
             com.vimaps.app.data.TripRecord("Koramangala", "Indiranagar", now - 3 * 86_400_000, 1200, 6400.0, 47, false),
         )
         shot("16_trip_history", "city_3d", UiState(showSplash = false, showAbout = true, mode = MapMode.CITY_3D, history = h))
+    }
+
+    private val timetable by lazy { java.io.File("src/main/assets/bmrcl-gtfs.zip").inputStream().use { com.vimaps.app.data.MetroTimetable.parse(it) } }
+
+    @Test fun stationBoard() {
+        val tt = timetable
+        val idx = tt.stations.indexOfFirst { it.code == "KGWA" }
+        val st = tt.stations[idx]
+        val sec = 9 * 3600 + 5 * 60
+        val board = com.vimaps.app.ui.StationBoardUi(st.name, tt.board(idx, java.time.LocalDate.of(2026, 12, 8), sec), sec, tt.validUntil)
+        shot("17_station_next_trains", "city_3d",
+            UiState(showSplash = false, mode = MapMode.CITY_3D, sheet = Sheet.PLACE,
+                selectedPlace = com.vimaps.app.data.Place(st.name, "Namma Metro", st.location, com.vimaps.app.data.Place.Category.TRANSIT),
+                stationBoard = board))
+    }
+
+    @Test fun foodNearby() {
+        val c = Bengaluru.places.first { it.name == "Vidhana Soudha" }.location
+        fun at(dLat: Double, dLon: Double) = com.vimaps.app.data.LatLon(c.lat + dLat, c.lon + dLon)
+        val json = """
+            {"elements":[
+              {"type":"node","id":1,"lat":${c.lat + 0.0012},"lon":${c.lon + 0.0010},"tags":{"amenity":"restaurant","name":"Udupi Grand","cuisine":"south_indian","diet:vegetarian":"only","opening_hours":"Mo-Su 07:00-22:30","phone":"+91 80 1234 5678"}},
+              {"type":"node","id":2,"lat":${c.lat - 0.0020},"lon":${c.lon + 0.0015},"tags":{"amenity":"cafe","name":"Brew Corner","cuisine":"coffee_shop","opening_hours":"Mo-Su 08:00-23:00"}},
+              {"type":"node","id":3,"lat":${c.lat + 0.0030},"lon":${c.lon - 0.0008},"tags":{"amenity":"fast_food","name":"Biryani Point","cuisine":"biryani","diet:vegetarian":"no","opening_hours":"Mo-Su 12:00-15:30,19:00-23:30"}},
+              {"type":"node","id":4,"lat":${c.lat - 0.0025},"lon":${c.lon - 0.0022},"tags":{"shop":"bakery","name":"Iyengar Bakery"}},
+              {"type":"node","id":5,"lat":${c.lat + 0.0005},"lon":${c.lon - 0.0035},"tags":{"amenity":"restaurant","name":"Darshini Tiffins","cuisine":"south_indian;breakfast","diet:vegetarian":"only","opening_hours":"Mo-Sa 06:30-11:30; Su off"}}
+            ]}
+        """.trimIndent()
+        val list = com.vimaps.app.data.EatsClient.parse(json, c)
+        shot("18_food_nearby", "city_3d",
+            UiState(showSplash = false, mode = MapMode.CITY_3D, sheet = Sheet.PLACE, selectedPlace = Bengaluru.places.first { it.name == "Vidhana Soudha" },
+                eats = com.vimaps.app.ui.EatsUi("Vidhana Soudha", c, 500, list, loading = false, selectedId = list.first().id,
+                    at = java.time.LocalDateTime.of(2026, 12, 8, 13, 0))))
     }
 }

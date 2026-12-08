@@ -60,6 +60,42 @@ data class MetroNavUi(
     val offTrip: Boolean,
 )
 
+/** Timetabled departures from one station. */
+data class StationBoardUi(
+    val station: String,
+    val groups: List<com.vimaps.app.data.MetroTimetable.BoardGroup>,
+    /** Seconds after midnight the board was worked out for. */
+    val nowSec: Int,
+    val validUntil: String? = null,
+)
+
+enum class EatFilter(val label: String) { OPEN_NOW("Open now"), VEG("Veg only"), CAFE("Cafés"), MEALS("Meals"), QUICK("Quick bites") }
+
+data class EatsUi(
+    val placeName: String,
+    val centre: com.vimaps.app.data.LatLon,
+    val radius: Int = 500,
+    /** Everything within 1 km, nearest first; the list shows those within [radius]. */
+    val all: List<com.vimaps.app.data.Eatery> = emptyList(),
+    val loading: Boolean = true,
+    val error: String? = null,
+    val filters: Set<EatFilter> = emptySet(),
+    val selectedId: String? = null,
+    /** Minute of the week used for "Open now" (refreshed when the panel opens). */
+    val at: java.time.LocalDateTime = java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Kolkata")),
+) {
+    val shown: List<com.vimaps.app.data.Eatery>
+        get() = all.filter { e ->
+            e.distance <= radius &&
+                (EatFilter.OPEN_NOW !in filters || e.openAt(at) == true) &&
+                (EatFilter.VEG !in filters || e.veg == com.vimaps.app.data.Veg.PURE_VEG) &&
+                (setOf(EatFilter.CAFE, EatFilter.MEALS, EatFilter.QUICK).none { it in filters } ||
+                    (EatFilter.CAFE in filters && e.kind in setOf(com.vimaps.app.data.EatKind.CAFE, com.vimaps.app.data.EatKind.SWEETS, com.vimaps.app.data.EatKind.ICE_CREAM)) ||
+                    (EatFilter.MEALS in filters && e.kind in setOf(com.vimaps.app.data.EatKind.RESTAURANT, com.vimaps.app.data.EatKind.FOOD_COURT)) ||
+                    (EatFilter.QUICK in filters && e.kind == com.vimaps.app.data.EatKind.FAST_FOOD))
+        }
+}
+
 /** Pure UI state: no Android/map types, so screens can be rendered in screenshot tests. */
 data class UiState(
     val mode: MapMode = MapMode.PHOTO_3D,
@@ -111,6 +147,12 @@ data class UiState(
     val sun: Pair<Double, Double>? = null,
     /** Landmark buildings drawn in sandstone. */
     val landmarks: List<com.vimaps.app.data.LandmarkShape> = emptyList(),
+    /** Next trains, when the open place is a metro station. */
+    val stationBoard: StationBoardUi? = null,
+    /** Unofficial Namma Metro service alerts currently in force. */
+    val metroAlerts: List<com.vimaps.app.data.MetroAlert> = emptyList(),
+    /** Food places panel. */
+    val eats: EatsUi? = null,
 ) {
     /** What the From field shows: the chosen start, your GPS position, or the fallback start. */
     val originLabel: String
@@ -188,4 +230,15 @@ interface MapActions {
     fun onTripLegTap(index: Int) {}
     fun onToggleBuses() {}
     fun onClearHistory() {}
+
+    // Food nearby
+    /** Food around [place], or around the open place / destination when null. */
+    fun onShowEats(place: com.vimaps.app.data.Place? = null) {}
+    fun onEatsRadius(meters: Int) {}
+    fun onEatsFilter(f: EatFilter) {}
+    fun onEaterySelect(id: String?) {}
+    fun onEateryDirections(e: com.vimaps.app.data.Eatery) {}
+    fun onCloseEats() {}
+    /** Next trains from the metro station nearest the open place. */
+    fun onRefreshBoard() {}
 }

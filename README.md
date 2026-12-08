@@ -7,9 +7,9 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 |---|---|---|---|---|---|
 | ![](docs/screenshots/0_splash.png) | ![](docs/screenshots/1_opening_photo_3d.png) | ![](docs/screenshots/2_opening_city_3d.png) | ![](docs/screenshots/3_opening_night_3d.png) | ![](docs/screenshots/4_route_flyover.png) | ![](docs/screenshots/5_tapped_place.png) |
 
-| Route options | Metro directions | Metro navigation | Full-screen 3D preview | Saved places | Driving: lanes, speed, camera | Arrived | Settings & offline map | Trip history |
-|---|---|---|---|---|---|---|---|---|
-| ![](docs/screenshots/8_route_options.png) | ![](docs/screenshots/13_metro_directions.png) | ![](docs/screenshots/15_metro_navigating.png) | ![](docs/screenshots/14_3d_preview_full_screen.png) | ![](docs/screenshots/9_saved_places.png) | ![](docs/screenshots/10_navigating.png) | ![](docs/screenshots/11_arrived.png) | ![](docs/screenshots/12_settings_offline.png) | ![](docs/screenshots/16_trip_history.png) |
+| Route options | Metro directions | Next trains at a station | Food nearby | Metro navigation | Full-screen 3D preview | Saved places | Driving: lanes, speed, camera | Arrived | Settings & offline map | Trip history |
+|---|---|---|---|---|---|---|---|---|---|---|
+| ![](docs/screenshots/8_route_options.png) | ![](docs/screenshots/13_metro_directions.png) | ![](docs/screenshots/17_station_next_trains.png) | ![](docs/screenshots/18_food_nearby.png) | ![](docs/screenshots/15_metro_navigating.png) | ![](docs/screenshots/14_3d_preview_full_screen.png) | ![](docs/screenshots/9_saved_places.png) | ![](docs/screenshots/10_navigating.png) | ![](docs/screenshots/11_arrived.png) | ![](docs/screenshots/12_settings_offline.png) | ![](docs/screenshots/16_trip_history.png) |
 
 ## Features
 
@@ -56,7 +56,14 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 - The route sheet has **Drive** and **Metro** tabs. Metro gives door-to-door directions: walk to the station, which line to board and in which direction ("Purple Line towards …"), how many stops, where to change lines, and the walk at the end.
 - If no station is within about 1.5 km, it suggests an auto or cab for that part instead. For short trips it says walking is quicker.
 - Each step can be tapped to show it on the map. Rides are drawn in the line's colour, walks as dotted lines.
-- Times are estimates from typical metro speeds and waits; there is no live timetable. The station order comes from OpenStreetMap, downloaded once and cached.
+- Since 1.0.8, metro rides use BMRCL's published timetable (see below). Walks and buses are estimates. The station order comes from OpenStreetMap, downloaded once and cached.
+
+**New in 1.0.8**
+- **Next trains at every metro station.** Tap any Namma Metro station (Purple, Green, Yellow and Pink lines) to see the next three trains in each direction, minutes to the next one, and that day's first and last train. Short-turn trains show where they end, e.g. "(Peenya Industry)".
+- **Metro directions use the timetable.** Each ride shows the train you'd catch ("Train at 9:10 am, about 2 min wait, arrives 9:15 am") and the real direction it's heading. Changes wait for the actual connecting train. Warnings appear when it's the last train of the day or when the metro isn't running yet.
+- **Disruption alerts.** Delays and closures posted by BMRCL on X appear in Metro directions and on station cards for the lines affected. This comes from a community feed and is marked "Unofficial".
+- **Food nearby.** Available from any place card, the route sheet, the Metro tab and the "You have arrived" screen. Lists restaurants, cafés, quick bites, food courts, bakeries and ice-cream/juice shops within 500 m or 1 km. Each shows its distance and walking time, cuisine, a pure-veg badge, and "Open now" or "Closed" when OpenStreetMap has its hours. Filters: Open now, Veg only, Cafés, Meals, Quick bites. Tap one to see it on the map, then get directions, call it or open its website.
+- **About the times:** BMRCL publishes no live train data, so these are *scheduled* times, transcribed from BMRCL's published timetables by the community [bmrcl-gtfs](https://github.com/Vonter/bmrcl-gtfs) project. A late-running train isn't reflected. The timetable ships with the app and refreshes weekly.
 
 **New in 1.0.7**
 - **Metro times and fares.** Shows the arrival time and an approximate fare (token and smart-card prices, from the BMRCL distance slabs). Warns when the metro isn't running (about 5 am–11 pm; Sundays from 7 am) or when you'd reach the station close to the last train. Waits are based on typical frequency for the time of day: Purple and Green every 4–10 minutes, newer lines every 10–15.
@@ -160,6 +167,9 @@ The MapLibre native GL map can't render inside the JVM screenshot tool. So the s
 | Speed limits, cameras, fuel/EV/toilets | Overpass API (OpenStreetMap) | `routing/RouteExtras.kt` |
 | Landmark shapes | Overpass API (OpenStreetMap) | `data/Landmarks.kt` |
 | Trip history | On the phone (SharedPreferences) | `data/SavedPlaces.kt` |
+| Metro timetable (all lines) | [bmrcl-gtfs](https://github.com/Vonter/bmrcl-gtfs) (ODbL), from BMRCL's published timetables; bundled, refreshed weekly | `data/MetroTimetable.kt`, `routing/TimetableTrip.kt` |
+| Metro disruption alerts | Community GTFS-Realtime feed ([India_GTFS](https://github.com/reclaimchennai/India_GTFS)), from BMRCL's posts on X; unofficial | `data/MetroAlerts.kt` |
+| Food nearby | Overpass API (OpenStreetMap) | `data/Eats.kt`, `ui/FoodAndTrains.kt` |
 
 ### Flyover detection
 
@@ -172,7 +182,9 @@ Bridges shorter than 140 m are ignored, because they are usually small bridges o
 ## Limitations
 
 - **3D style:** "Photorealistic" here means real aerial photos combined with 3D building shapes from OpenStreetMap. It is not Google-Earth-style 3D models of every building. True 3D meshes (Google Photorealistic 3D Tiles) need a billed Google Cloud key, and MapLibre Native can't display them.
-- **Metro and bus data:** first and last trains, frequencies and fares are typical values, not a live timetable. Check BMRCL for exact fares. Bus routes depend on what OpenStreetMap mappers have added.
+- **Metro times:** scheduled, not live. BMRCL publishes no real-time train data. Times at intermediate stations are estimated by the timetable feed and can be a couple of minutes off. Fares are approximate. Alerts are unofficial and only as complete as BMRCL's posts.
+- **Food nearby:** OpenStreetMap has no ratings, reviews, photos or menus, and many small eateries and darshinis aren't mapped. Opening hours are shown only when mapped, and may be out of date.
+- **Bus data:** Bus routes depend on what OpenStreetMap mappers have added.
 - **Speed limits and cameras:** only where they're tagged in OpenStreetMap. Many Bengaluru roads have no limit tag, so the sign shows just your speed.
 - **Building heights:** these come from OpenStreetMap. Buildings without a height tag appear as low boxes.
 - **Fair use and attribution:** the public OSRM, Overpass and Photon servers are shared community services with fair-use limits. They are fine for personal use but not for heavy traffic. The imagery is © Esri, Maxar and Earthstar Geographics, and the map data is © OpenStreetMap contributors. The app shows this attribution on the map.

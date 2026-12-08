@@ -30,6 +30,9 @@ data class TripLeg(
     val mode: TransitMode = TransitMode.METRO,
     /** True once the path follows real streets (walking/driving router). */
     val routed: Boolean = false,
+    /** Timetabled departure and arrival for metro rides, seconds after midnight (IST). */
+    val departAt: Int? = null,
+    val arriveAt: Int? = null,
 )
 
 data class MetroTrip(
@@ -43,6 +46,8 @@ data class MetroTrip(
     val cardFare: Int? = null,
     val warnings: List<String> = emptyList(),
     val departMinute: Int? = null,
+    /** True when metro rides use the published timetable rather than typical frequencies. */
+    val timetabled: Boolean = false,
 ) {
     val usesMetro get() = legs.any { it.kind == TripLegKind.RIDE }
     val arriveMinute get() = departMinute?.let { it + minutes.toInt() }
