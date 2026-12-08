@@ -81,6 +81,11 @@ import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.LocalTaxi
 import androidx.compose.material.icons.filled.SyncAlt
+import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.material.icons.filled.Warning
+import com.vimaps.app.routing.PoiKind
+import com.vimaps.app.routing.MetroInfo
+import com.vimaps.app.data.TransitMode
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.vimaps.app.routing.flyoverCount
@@ -182,7 +187,7 @@ fun MapScreen(
                 label = "top",
             ) { top ->
                 when (top) {
-                    2 -> NavBanner(state)
+                    2 -> if (state.travelMode == TravelMode.METRO) MetroNavBanner(state) else NavBanner(state)
                     1 -> Spacer(Modifier.height(1.dp))
                     else -> Column {
                         if (state.sheet == Sheet.ROUTE || state.searchTarget == SearchTarget.ORIGIN) RouteFields(state, actions)
@@ -237,7 +242,11 @@ fun MapScreen(
                     Sheet.NONE -> if (!state.searchActive && !state.showAbout) ExploreDeck(actions) else Spacer(Modifier.height(1.dp))
                     Sheet.PLACE -> state.selectedPlace?.let { PlaceCard(it, state, actions) }
                     Sheet.ROUTE -> RouteSheet(state, actions)
-                    Sheet.NAVIGATING -> if (state.arrivedAt != null) ArrivalCard(state.arrivedAt, actions) else NavBottom(state, actions)
+                    Sheet.NAVIGATING -> when {
+                        state.arrivedAt != null -> ArrivalCard(state.arrivedAt, actions)
+                        state.travelMode == TravelMode.METRO -> MetroNavBottom(state, actions)
+                        else -> NavBottom(state, actions)
+                    }
                 }
             }
         }
@@ -712,6 +721,15 @@ private fun RouteSheet(state: UiState, actions: MapActions) {
                 if (up == 0 && below == 0) Pill("NO FLYOVERS", Brush.linearGradient(listOf(VM.GlassLight, VM.GlassLight)), VM.TextDim)
                 Pill("${plan.guidance.size} STEPS", Brush.linearGradient(listOf(VM.GlassLight, VM.GlassLight)), VM.TextDim)
             }
+            state.extras?.let { ex ->
+                val parts = PoiKind.entries.filter { ex.count(it) > 0 }.map { "${it.emoji} ${ex.count(it)}" } +
+                    listOfNotNull(ex.cameras.size.takeIf { it > 0 }?.let { "📷 $it" }) +
+                    listOfNotNull(ex.speedZones.map { it.kmh }.distinct().sorted().takeIf { it.isNotEmpty() }?.let { "limits ${it.joinToString("/")} km/h" })
+                if (parts.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text("Along the route: " + parts.joinToString(" · "), color = VM.TextDim, style = MaterialTheme.typography.labelMedium)
+                }
+            }
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 PrimaryButton("Start", Icons.Filled.Navigation, Modifier.weight(1f), onClick = actions::onStartNavigation)
@@ -780,8 +798,30 @@ private fun MetroTripContent(state: UiState, actions: MapActions) {
     }
     Row(verticalAlignment = Alignment.Bottom) {
         Text("≈ " + Geo.formatDuration(trip.minutes * 60), style = MaterialTheme.typography.displaySmall.copy(brush = VM.Accent))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.padding(bottom = 6.dp)) {
+            trip.arriveMinute?.let { Text("arrive ≈ ${MetroInfo.format(it)}", color = VM.TextDim, style = MaterialTheme.typography.labelMedium) }
+            trip.fare?.let { f -> Text("₹$f token · ₹${trip.cardFare} card (approx.)", color = VM.TextDim, style = MaterialTheme.typography.labelMedium) }
+        }
     }
     Text(trip.summary, color = VM.TextDim, style = MaterialTheme.typography.bodySmall)
+    trip.warnings.forEach { w ->
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0x33FFB020)).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Warning, null, tint = VM.Amber, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(w, color = VM.Text, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (trip.usesMetro) PrimaryButton("Start", Icons.Filled.Navigation, Modifier.weight(1f), onClick = actions::onStartNavigation)
+        SmallAction(
+            Icons.Filled.DirectionsBus,
+            when { state.busesLoading -> "Loading buses…"; state.settings.includeBuses -> "Buses on"; else -> "Buses off" },
+            if (state.settings.includeBuses) VM.Sky else VM.TextDim, onClick = actions::onToggleBuses,
+        )
+    }
     Spacer(Modifier.height(8.dp))
     // Coloured strip: one segment per leg, sized by time.
     Row(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)) {
@@ -798,7 +838,7 @@ private fun MetroTripContent(state: UiState, actions: MapActions) {
         itemsIndexed(trip.legs) { i, leg -> TripLegCard(leg, i == state.selectedLeg) { actions.onTripLegTap(i) } }
         item {
             Text(
-                "Times are estimates from typical metro speeds (no live timetable). Metro data © OpenStreetMap contributors.",
+                "Times are estimates from BMRCL's typical train frequency and speeds (no live timetable); fares from BMRCL's published slabs. Check the BMRCL app for exact times. Metro and bus data © OpenStreetMap contributors.",
                 color = VM.TextFaint, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp),
             )
         }
@@ -828,7 +868,7 @@ private fun TripLegCard(leg: TripLeg, selected: Boolean, onClick: () -> Unit) {
                 when (leg.kind) {
                     TripLegKind.WALK -> Icons.AutoMirrored.Filled.DirectionsWalk
                     TripLegKind.AUTO -> Icons.Filled.LocalTaxi
-                    TripLegKind.RIDE -> Icons.Filled.DirectionsSubway
+                    TripLegKind.RIDE -> if (leg.mode == TransitMode.BUS) Icons.Filled.DirectionsBus else Icons.Filled.DirectionsSubway
                     TripLegKind.CHANGE -> Icons.Filled.SyncAlt
                 },
                 null, tint = VM.Night, modifier = Modifier.size(22.dp),
@@ -989,7 +1029,22 @@ private fun NavBanner(state: UiState) {
                 }
             }
         }
-        if (g.lanes.size >= 2) { Spacer(Modifier.height(8.dp)); LaneStrip(g.lanes) }
+        if (g.lanes.size >= 2) {
+            Spacer(Modifier.height(8.dp))
+            // Close to the junction: a big picture of the lanes; further away: the compact strip.
+            if (nav.distanceToNext < 800) JunctionView(g.lanes, g.direction, Modifier.padding(end = 62.dp).fillMaxWidth().height(110.dp))
+            else LaneStrip(g.lanes)
+        }
+        if (nav.speedLimit != null || nav.speedKmh != null || nav.cameraIn != null) {
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SpeedSign(nav.speedLimit, nav.speedKmh)
+                nav.cameraIn?.let {
+                    Spacer(Modifier.width(8.dp))
+                    Pill("📷 SPEED CAMERA IN ${Geo.formatDistance(it).uppercase()}", Brush.linearGradient(listOf(Color(0xF2C0392B), Color(0xF2802020))), VM.Text)
+                }
+            }
+        }
         if (nav.onFlyover) {
             Spacer(Modifier.height(8.dp))
             Pill("ON FLYOVER · STAY IN LANE", VM.FlyoverBrush)
@@ -1023,6 +1078,13 @@ private fun NavBottom(state: UiState, actions: MapActions) {
             Column(Modifier.weight(1f)) {
                 Text(Geo.formatDuration(remainingTime), style = MaterialTheme.typography.headlineSmall.copy(brush = VM.Accent))
                 Text("${Geo.formatDistance(nav.remaining)} · to ${plan.destinationName}", color = VM.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                if (nav.poisAhead.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        nav.poisAhead.joinToString("   ") { (k, d) -> "${k.emoji} ${Geo.formatDistance(d)}" },
+                        color = VM.Text, style = MaterialTheme.typography.labelMedium, maxLines = 1,
+                    )
+                }
             }
             Box(
                 Modifier.clip(RoundedCornerShape(20.dp)).background(VM.BelowBrush).clickable(onClick = actions::onStopNavigation)
@@ -1030,6 +1092,148 @@ private fun NavBottom(state: UiState, actions: MapActions) {
             ) { Text("Exit", color = VM.Text, style = MaterialTheme.typography.labelLarge) }
         }
     }
+    }
+}
+
+@Composable
+private fun MetroNavBanner(state: UiState) {
+    val trip = state.trip ?: return
+    val mn = state.metroNav ?: return
+    val leg = trip.legs.getOrNull(mn.legIndex) ?: return
+    val c = legColor(leg)
+    Column(Modifier.padding(horizontal = 12.dp)) {
+        Glass(Modifier.fillMaxWidth(), brush = Brush.linearGradient(listOf(c.copy(alpha = 0.92f), Color(0xF20D1838))), shape = RoundedCornerShape(26.dp)) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(58.dp).clip(RoundedCornerShape(16.dp)).background(Color(0x33FFFFFF)), contentAlignment = Alignment.Center) {
+                    Icon(
+                        when (leg.kind) {
+                            TripLegKind.RIDE -> if (leg.mode == TransitMode.BUS) Icons.Filled.DirectionsBus else Icons.Filled.DirectionsSubway
+                            TripLegKind.AUTO -> Icons.Filled.LocalTaxi
+                            TripLegKind.CHANGE -> Icons.Filled.SyncAlt
+                            TripLegKind.WALK -> Icons.AutoMirrored.Filled.DirectionsWalk
+                        }, null, tint = VM.Text, modifier = Modifier.size(34.dp),
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    if (leg.kind == TripLegKind.RIDE && mn.nextStop != null) {
+                        Text(if (mn.stopsLeft == 1) "Get off at the next station" else "Next station", color = VM.Text.copy(alpha = 0.85f), style = MaterialTheme.typography.labelLarge)
+                        Text(mn.nextStop, color = VM.Text, fontWeight = FontWeight.Black, fontSize = 24.sp, maxLines = 2)
+                        Text("${mn.stopsLeft} stop${if (mn.stopsLeft == 1) "" else "s"} to ${leg.stopNames.lastOrNull()}", color = VM.Text.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        Text(Geo.formatDistance(mn.metersLeftInLeg), color = VM.Text, fontWeight = FontWeight.Black, fontSize = 26.sp)
+                        Text(leg.title, color = VM.Text, style = MaterialTheme.typography.titleMedium, maxLines = 2)
+                        Text(leg.detail, color = VM.Text.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                    }
+                }
+            }
+        }
+        if (mn.offTrip) { Spacer(Modifier.height(8.dp)); Pill("YOU SEEM TO BE OFF THE PLANNED ROUTE", VM.BelowBrush, VM.Text) }
+    }
+}
+
+@Composable
+private fun MetroNavBottom(state: UiState, actions: MapActions) {
+    val mn = state.metroNav ?: return
+    Glass(Modifier.padding(12.dp).fillMaxWidth(), brush = VM.SheetBrush, shape = RoundedCornerShape(28.dp)) {
+        Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("≈ " + Geo.formatDuration(mn.minutesLeft * 60), style = MaterialTheme.typography.headlineSmall.copy(brush = VM.Accent))
+                Text("to ${state.selectedPlace?.name ?: "destination"} · step ${mn.legIndex + 1} of ${state.trip?.legs?.size ?: 0}", color = VM.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+            }
+            Box(
+                Modifier.clip(RoundedCornerShape(20.dp)).background(VM.BelowBrush).clickable(onClick = actions::onStopNavigation)
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            ) { Text("Exit", color = VM.Text, style = MaterialTheme.typography.labelLarge) }
+        }
+    }
+}
+
+/** Road sign with the posted limit, plus your GPS speed (red when you're over the limit). */
+@Composable
+private fun SpeedSign(limit: Int?, speed: Int?) {
+    Glass(shape = RoundedCornerShape(20.dp), elevation = 8.dp) {
+        Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (limit != null) {
+                Box(Modifier.size(46.dp).clip(CircleShape).background(Color.White).border(5.dp, Color(0xFFD32F2F), CircleShape), contentAlignment = Alignment.Center) {
+                    Text("$limit", color = Color.Black, fontWeight = FontWeight.Black, fontSize = 18.sp)
+                }
+            }
+            if (speed != null) {
+                val over = limit != null && speed > limit + 3
+                Column(Modifier.padding(horizontal = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("$speed", color = if (over) Color(0xFFFF6B6B) else VM.Text, fontWeight = FontWeight.Black, fontSize = 20.sp)
+                    Text("km/h", color = VM.TextDim, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * A picture of the junction ahead: the road widens towards you in perspective, each lane has
+ * its arrow, and the lanes to use glow teal.
+ */
+@Composable
+private fun JunctionView(lanes: List<com.vimaps.app.routing.Lane>, direction: String?, modifier: Modifier = Modifier) {
+    val p = pulse(900)
+    androidx.compose.foundation.Canvas(modifier.clip(RoundedCornerShape(20.dp)).background(Brush.verticalGradient(listOf(Color(0xFF1B2A4A), Color(0xFF0B1226))))) {
+        val w = size.width; val h = size.height
+        val n = lanes.size
+        val topW = w * 0.34f; val botW = w * 0.94f
+        val topY = h * 0.08f; val botY = h * 0.98f
+        fun xAt(frac: Float, y: Float): Float {
+            val t = (y - topY) / (botY - topY)
+            val half = (topW + (botW - topW) * t) / 2
+            return w / 2 - half + 2 * half * frac
+        }
+        // Road surface.
+        val road = androidx.compose.ui.graphics.Path().apply {
+            moveTo(xAt(0f, topY), topY); lineTo(xAt(1f, topY), topY); lineTo(xAt(1f, botY), botY); lineTo(xAt(0f, botY), botY); close()
+        }
+        drawPath(road, Color(0xFF2B3550))
+        lanes.forEachIndexed { i, lane ->
+            val f0 = i.toFloat() / n; val f1 = (i + 1f) / n
+            if (lane.valid) {
+                val lp = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(xAt(f0, topY), topY); lineTo(xAt(f1, topY), topY); lineTo(xAt(f1, botY), botY); lineTo(xAt(f0, botY), botY); close()
+                }
+                drawPath(lp, Brush.verticalGradient(listOf(Color(0x332EE6C5), Color(0xAA2EE6C5).copy(alpha = 0.45f + 0.35f * p))))
+            }
+            // Lane divider (dashed white).
+            if (i > 0) {
+                var y = topY
+                while (y < botY) {
+                    val y2 = minOf(botY, y + h * 0.09f)
+                    drawLine(Color.White.copy(alpha = 0.75f), androidx.compose.ui.geometry.Offset(xAt(f0, y), y), androidx.compose.ui.geometry.Offset(xAt(f0, y2), y2), strokeWidth = 3f)
+                    y += h * 0.16f
+                }
+            }
+            // Arrow painted on the lane.
+            val ind = lane.indications.firstOrNull() ?: "straight"
+            val cx = xAt((f0 + f1) / 2, h * 0.68f); val cy = h * 0.68f
+            val s = (botW / n) * 0.22f
+            val col = if (lane.valid) Color.White else Color.White.copy(alpha = 0.35f)
+            val dx = when {
+                ind.contains("slight") && ind.contains("left") -> -0.6f
+                ind.contains("slight") && ind.contains("right") -> 0.6f
+                ind.contains("left") -> -1f
+                ind.contains("right") -> 1f
+                else -> 0f
+            }
+            val shaft = androidx.compose.ui.graphics.Path().apply {
+                moveTo(cx, cy + s * 1.4f); lineTo(cx, cy - s * 0.2f)
+                quadraticTo(cx, cy - s * 0.9f, cx + dx * s * 0.9f, cy - s * (if (dx == 0f) 1.2f else 0.9f))
+            }
+            drawPath(shaft, col, style = androidx.compose.ui.graphics.drawscope.Stroke(width = s * 0.32f, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+            val tipX = cx + dx * s * 0.9f; val tipY = cy - s * (if (dx == 0f) 1.2f else 0.9f)
+            val head = androidx.compose.ui.graphics.Path().apply {
+                if (dx == 0f) { moveTo(tipX, tipY - s * 0.45f); lineTo(tipX - s * 0.45f, tipY + s * 0.1f); lineTo(tipX + s * 0.45f, tipY + s * 0.1f) }
+                else { val d = if (dx > 0) 1 else -1; moveTo(tipX + d * s * 0.5f, tipY); lineTo(tipX - d * s * 0.05f, tipY - s * 0.42f); lineTo(tipX - d * s * 0.05f, tipY + s * 0.42f) }
+                close()
+            }
+            drawPath(head, col)
+        }
     }
 }
 
@@ -1149,6 +1353,8 @@ private fun AboutSheet(state: UiState, actions: MapActions) {
             }
 
             Spacer(Modifier.height(14.dp))
+            TripHistory(state, actions)
+            Spacer(Modifier.height(14.dp))
             Text("OFFLINE MAP", color = VM.TextFaint, style = MaterialTheme.typography.labelSmall)
             Spacer(Modifier.height(6.dp))
             OfflineSection(state.offline, actions)
@@ -1157,6 +1363,38 @@ private fun AboutSheet(state: UiState, actions: MapActions) {
                 "Free map data © OpenStreetMap contributors · OpenFreeMap · Imagery © Esri, Maxar, Earthstar Geographics · Routing OSRM · Search Photon & Nominatim",
                 color = VM.TextFaint, style = MaterialTheme.typography.bodySmall,
             )
+        }
+    }
+}
+
+@Composable
+private fun TripHistory(state: UiState, actions: MapActions) {
+    val h = state.history
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("TRIP HISTORY", color = VM.TextFaint, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+        if (h.isNotEmpty()) Text("Clear", color = VM.Teal, style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = actions::onClearHistory).padding(6.dp))
+    }
+    if (h.isEmpty()) {
+        Text("Drives you navigate with ViMaps appear here, with time, distance and top speed.", color = VM.TextDim, style = MaterialTheme.typography.bodySmall)
+        return
+    }
+    val month = h.filter { System.currentTimeMillis() - it.startMillis < 30L * 24 * 3600_000 }
+    Text(
+        "Last 30 days: ${month.size} drive${if (month.size == 1) "" else "s"} · ${Geo.formatDistance(month.sumOf { it.distanceM })} · ${Geo.formatDuration(month.sumOf { it.durationSec }.toDouble())}",
+        color = VM.Teal, style = MaterialTheme.typography.bodySmall,
+    )
+    val fmt = java.text.SimpleDateFormat("d MMM, h:mm a", java.util.Locale.US).apply { timeZone = MetroInfo.IST }
+    h.take(8).forEach { t ->
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("${t.from} → ${t.to}", color = VM.Text, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(fmt.format(java.util.Date(t.startMillis)) + (if (t.arrived) "" else " · stopped early"), color = VM.TextDim, style = MaterialTheme.typography.bodySmall)
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text("${Geo.formatDistance(t.distanceM)} · ${Geo.formatDuration(t.durationSec.toDouble())}", color = VM.Text, style = MaterialTheme.typography.labelMedium)
+                if (t.maxKmh > 0) Text("top ${t.maxKmh} km/h", color = VM.TextDim, style = MaterialTheme.typography.labelSmall)
+            }
         }
     }
 }

@@ -61,6 +61,7 @@ sealed interface MapCommand {
     data object ClearRoute : MapCommand
     /** Draw a metro trip (null clears it). */
     data class ShowTrip(val trip: com.vimaps.app.routing.MetroTrip?) : MapCommand
+    data class ShowExtras(val extras: com.vimaps.app.routing.RouteExtras?) : MapCommand
     data object StartFlyThrough : MapCommand
     data object StopFlyThrough : MapCommand
     data class Pitch(val pitch: Double) : MapCommand
@@ -93,6 +94,19 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     private val voice = Voice(app)
     private val metroRepo = MetroRepository(java.io.File(app.filesDir, "metro.json"))
     private val offline by lazy { OfflineMaps(app) { st -> _state.update { it.copy(offline = st) } } }
+    private val busRepo = com.vimaps.app.data.BusRepository(java.io.File(app.filesDir, "buses.json"))
+    private var buses: List<com.vimaps.app.data.MetroLine> = emptyList()
+    private val extrasClient = com.vimaps.app.routing.RouteExtrasClient()
+    private val refiner = com.vimaps.app.routing.TripRefiner()
+    private var extrasJob: Job? = null
+    private var tripJob: Job? = null
+    private var metroNavigator: com.vimaps.app.routing.MetroNavigator? = null
+    // Drive recording for the trip history.
+    private var driveStart = 0L
+    private var driveMeters = 0.0
+    private var driveMax = 0
+    private var driveLast: LatLon? = null
+    private var cameraWarned = -1.0
     private var lastAutoNight: Boolean? = null
     private var lastFixAt = 0L
 
@@ -100,17 +114,27 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         _state.update {
             it.copy(
                 update = it.update.copy(currentVersion = BuildConfig.VERSION_NAME),
-                saved = store.load(), settings = store.loadSettings(),
+                saved = store.load(), settings = store.loadSettings(), history = store.loadHistory(),
             )
+        }
+        // Daylight shading follows the real sun.
+        viewModelScope.launch {
+            while (true) {
+                _state.update { it.copy(sun = SunTimes.position(System.currentTimeMillis(), Bengaluru.home.center.lat, Bengaluru.home.center.lon)) }
+                delay(10 * 60_000L)
+            }
         }
         // Night 3D after sunset (checked every few minutes), unless switched off in settings.
         viewModelScope.launch {
             while (true) { applyAutoNight(); delay(5 * 60_000L) }
         }
         loadMetro()
+        loadLandmarks()
         // Background navigation: GPS fixes and the notification's Stop button.
-        viewModelScope.launch { NavSession.locations.collect { onLocation(LatLon(it.latitude, it.longitude)) } }
-        viewModelScope.launch { NavSession.stopRequests.collect { if (navigator != null) onStopNavigation() } }
+        viewModelScope.launch {
+            NavSession.locations.collect { onLocation(LatLon(it.latitude, it.longitude), if (it.hasSpeed()) it.speed * 3.6 else null) }
+        }
+        viewModelScope.launch { NavSession.stopRequests.collect { if (navigator != null || metroNavigator != null) onStopNavigation() } }
         // Quiet check on launch, at most every 12 hours.
         if (System.currentTimeMillis() - prefs.getLong("lastUpdateCheck", 0) > 12 * 3600_000L) checkUpdates(manual = false)
         viewModelScope.launch {
@@ -342,6 +366,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
                         origin = s.origin ?: if (originPlace.name == "Your location") null else originPlace)
                 }
                 if (_state.value.travelMode == TravelMode.DRIVE || navigator != null) send(MapCommand.ShowRoute(plan, plans - plan))
+                loadExtras(plan)
             } catch (e: Exception) {
                 // The metro option doesn't need the road router; only complain in Drive mode.
                 if (_state.value.travelMode == TravelMode.METRO && _state.value.trip != null) _state.update { it.copy(routing = false) }
@@ -395,9 +420,10 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     fun onFlyThroughEnded() = _state.update { it.copy(flyThroughAt = null) }
 
     override fun onStartNavigation() {
+        if (_state.value.travelMode == TravelMode.METRO) return startMetroNavigation()
         val plan = _state.value.plan ?: return
-        if (_state.value.travelMode == TravelMode.METRO) return
         val resumed = navigator != null
+        if (!resumed) { driveStart = System.currentTimeMillis(); driveMeters = 0.0; driveMax = 0; driveLast = null; cameraWarned = -1.0 }
         navigator = Navigator(plan)
         send(MapCommand.StopFlyThrough)
         // Only the chosen route is drawn while driving.
@@ -411,6 +437,15 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     }
 
     override fun onStopNavigation() {
+        if (metroNavigator != null) {
+            metroNavigator = null
+            NavigationService.stop(getApplication())
+            _state.update { it.copy(sheet = Sheet.ROUTE, metroNav = null, following = true) }
+            send(MapCommand.Follow(false))
+            _state.value.trip?.let { send(MapCommand.ShowTrip(it)) }
+            return
+        }
+        if (navigator != null) recordDrive(arrived = false)
         navigator = null
         NavigationService.stop(getApplication())
         send(MapCommand.Follow(false))
@@ -427,19 +462,41 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         }
     }
 
-    fun onLocation(p: LatLon) {
+    fun onLocation(p: LatLon, speedKmh: Double? = null) {
         // The activity and the navigation service can both report the same fix.
         val now = System.currentTimeMillis()
         val prev = _state.value.myLocation
         if (prev != null && now - lastFixAt < 400 && Geo.distance(prev, p) < 3) return
         lastFixAt = now
         _state.update { it.copy(myLocation = p) }
+        metroNavigator?.let { return onMetroLocation(it, p) }
         val nav = navigator ?: return
         val plan = _state.value.plan ?: return
+        // Trip history: distance driven and top speed.
+        driveLast?.let { last -> Geo.distance(last, p).takeIf { it < 500 }?.let { driveMeters += it } }
+        driveLast = p
+        speedKmh?.let { driveMax = maxOf(driveMax, it.toInt()) }
         val pr = nav.update(p)
         val offRoute = pr.offRouteBy > 70
         if (!offRoute && pr.remaining < 30) return arrive(plan)
-        _state.update { it.copy(nav = NavUi(pr.nextIndex, pr.distanceToNext, pr.remaining, pr.onFlyover, offRoute)) }
+        val extras = _state.value.extras
+        val cam = extras?.nextCamera(pr.travelled)?.let { it - pr.travelled }?.takeIf { it < 800 }
+        _state.update {
+            it.copy(nav = NavUi(
+                pr.nextIndex, pr.distanceToNext, pr.remaining, pr.onFlyover, offRoute,
+                speedLimit = extras?.speedLimitAt(pr.travelled),
+                speedKmh = speedKmh?.toInt(),
+                cameraIn = cam,
+                poisAhead = com.vimaps.app.routing.PoiKind.entries.mapNotNull { k -> extras?.next(k, pr.travelled)?.let { k to it.along - pr.travelled } },
+            ))
+        }
+        // Speed camera warning, once per camera.
+        val camAt = extras?.nextCamera(pr.travelled)
+        if (camAt != null && cam != null && cam < 400 && camAt != cameraWarned) {
+            cameraWarned = camAt
+            val lim = extras.speedLimitAt(camAt)
+            speak("Speed camera ahead" + (lim?.let { ". The limit is $it." } ?: "."))
+        }
         plan.guidance.getOrNull(pr.nextIndex)?.let { g ->
             NavSession.instruction.value = "${Geo.formatDistance(pr.distanceToNext)} · ${g.title}" to
                 "${Geo.formatDistance(pr.remaining)} to ${plan.destinationName}. ${g.detail}"
@@ -453,11 +510,82 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     }
 
     private fun arrive(plan: RoutePlan) {
+        recordDrive(arrived = true)
         navigator = null
         NavigationService.stop(getApplication())
         send(MapCommand.Follow(false))
         speak("You have arrived at ${plan.destinationName}")
         _state.update { it.copy(nav = null, arrivedAt = plan.destinationName, following = true) }
+    }
+
+    private fun recordDrive(arrived: Boolean) {
+        val plan = _state.value.plan ?: return
+        val dur = (System.currentTimeMillis() - driveStart) / 1000
+        if (dur < 60 || driveMeters < 200) return // ignore accidental starts
+        val h = SavedStore.withTrip(_state.value.history,
+            com.vimaps.app.data.TripRecord(plan.originName, plan.destinationName, driveStart, dur, driveMeters, driveMax, arrived))
+        store.saveHistory(h)
+        _state.update { it.copy(history = h) }
+    }
+
+    override fun onClearHistory() {
+        store.saveHistory(emptyList())
+        _state.update { it.copy(history = emptyList()) }
+    }
+
+    // ------------------------------------------------------- route extras
+
+    private fun loadExtras(plan: RoutePlan) {
+        extrasJob?.cancel()
+        _state.update { it.copy(extras = null) }
+        send(MapCommand.ShowExtras(null))
+        extrasJob = viewModelScope.launch {
+            val ex = withContext(Dispatchers.IO) { runCatching { extrasClient.fetch(plan.route) }.getOrNull() } ?: return@launch
+            if (_state.value.plan !== plan) return@launch
+            _state.update { it.copy(extras = ex) }
+            if (_state.value.travelMode == TravelMode.DRIVE) send(MapCommand.ShowExtras(ex))
+        }
+    }
+
+    // ------------------------------------------------------ metro navigation
+
+    private fun startMetroNavigation() {
+        val trip = _state.value.trip ?: return
+        if (!trip.usesMetro) return
+        metroNavigator = com.vimaps.app.routing.MetroNavigator(trip)
+        _state.update {
+            it.copy(sheet = Sheet.NAVIGATING, following = true, arrivedAt = null,
+                metroNav = com.vimaps.app.ui.MetroNavUi(0, null, 0, trip.legs.first().distance, trip.minutes, false))
+        }
+        send(MapCommand.Follow(true))
+        NavSession.instruction.value = trip.legs.first().title to trip.legs.first().detail
+        NavigationService.start(getApplication())
+        speak(trip.legs.first().title)
+        _state.value.myLocation?.let { onMetroLocation(metroNavigator!!, it) }
+    }
+
+    private fun onMetroLocation(nav: com.vimaps.app.routing.MetroNavigator, p: LatLon) {
+        val trip = _state.value.trip ?: return
+        val pr = nav.update(p)
+        if (pr.arrived) {
+            metroNavigator = null
+            NavigationService.stop(getApplication())
+            send(MapCommand.Follow(false))
+            speak("You have arrived at ${tripEnds?.second?.name ?: "your destination"}")
+            _state.update { it.copy(metroNav = null, arrivedAt = tripEnds?.second?.name ?: "your destination") }
+            return
+        }
+        _state.update {
+            it.copy(metroNav = com.vimaps.app.ui.MetroNavUi(pr.legIndex, pr.nextStop, pr.stopsLeft, pr.metersLeftInLeg, pr.minutesLeft, pr.offTrip > 300))
+        }
+        val leg = trip.legs[pr.legIndex]
+        NavSession.instruction.value = leg.title to (pr.nextStop?.let { "Next station: $it · ${pr.stopsLeft} stop${if (pr.stopsLeft == 1) "" else "s"} to go" } ?: leg.detail)
+        pr.speak?.let { speak(it) }
+    }
+
+    override fun onToggleBuses() {
+        updateSettings { it.copy(includeBuses = !it.includeBuses) }
+        computeTrip()
     }
 
     override fun onArrivalDone() {
@@ -504,6 +632,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         send(MapCommand.StopFlyThrough)
         _state.update { it.copy(plan = plan, planIndex = index, selectedGuidance = null, flyThroughAt = null) }
         send(MapCommand.ShowRoute(plan, s.plans - plan, fit = false))
+        loadExtras(plan)
     }
 
     override fun onRoutePreference(pref: RoutePreference) {
@@ -605,13 +734,52 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
             if (!failed) loadMetro()
             return
         }
-        viewModelScope.launch {
-            val trip = withContext(Dispatchers.Default) { runCatching { MetroRouter(net).plan(from.location, from.name, to.location, to.name) }.getOrNull() }
+        val withBuses = _state.value.settings.includeBuses
+        if (withBuses && buses.isEmpty()) loadBuses()
+        tripJob?.cancel()
+        tripJob = viewModelScope.launch {
+            val lines = if (withBuses) buses else emptyList()
+            val trip = withContext(Dispatchers.Default) {
+                runCatching { MetroRouter(net, lines).plan(from.location, from.name, to.location, to.name, System.currentTimeMillis()) }.getOrNull()
+            }
             _state.update {
                 it.copy(trip = trip, selectedLeg = null,
                     tripMessage = if (trip == null) "No metro route found: the metro line data is incomplete for this trip." else null)
             }
             if (_state.value.travelMode == TravelMode.METRO && _state.value.sheet == Sheet.ROUTE) send(MapCommand.ShowTrip(trip))
+            // Then swap the straight-line walks for real footpaths.
+            val better = trip?.let { withContext(Dispatchers.IO) { runCatching { refiner.refine(it) }.getOrNull() } } ?: return@launch
+            if (_state.value.trip !== trip) return@launch
+            _state.update { it.copy(trip = better) }
+            if (_state.value.travelMode == TravelMode.METRO && _state.value.sheet == Sheet.ROUTE) send(MapCommand.ShowTrip(better))
+        }
+    }
+
+    private fun loadLandmarks() {
+        val repo = com.vimaps.app.data.LandmarkRepository(java.io.File(getApplication<Application>().filesDir, "landmarks.json"))
+        viewModelScope.launch {
+            val cached = withContext(Dispatchers.IO) { repo.cached() }
+            if (!cached.isNullOrEmpty()) _state.update { it.copy(landmarks = cached) }
+            if (cached.isNullOrEmpty() || repo.isStale()) {
+                withContext(Dispatchers.IO) { runCatching { repo.fetch() } }.onSuccess { l -> if (l.isNotEmpty()) _state.update { it.copy(landmarks = l) } }
+            }
+        }
+    }
+
+    private var busesLoading = false
+
+    private fun loadBuses() {
+        if (busesLoading) return
+        busesLoading = true
+        _state.update { it.copy(busesLoading = true) }
+        viewModelScope.launch {
+            val cached = withContext(Dispatchers.IO) { runCatching { busRepo.cached() }.getOrNull() }
+            if (!cached.isNullOrEmpty()) { buses = cached; computeTrip() }
+            if (cached.isNullOrEmpty() || busRepo.isStale()) {
+                withContext(Dispatchers.IO) { runCatching { busRepo.fetch() } }.onSuccess { if (it.isNotEmpty()) { buses = it; computeTrip() } }
+            }
+            busesLoading = false
+            _state.update { it.copy(busesLoading = false) }
         }
     }
 

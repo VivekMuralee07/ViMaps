@@ -100,6 +100,9 @@ class MapController(private val context: Context, val map: MapLibreMap) {
     private var metro: MetroNetwork? = null
     private var metroVisible = true
     private var currentTrip: com.vimaps.app.routing.MetroTrip? = null
+    private var currentExtras: com.vimaps.app.routing.RouteExtras? = null
+    private var sun: Triple<Double, Double, MapMode>? = null
+    private var landmarks: List<com.vimaps.app.data.LandmarkShape>? = null
     private var styleReady = false
     var onUserGesture: (() -> Unit)? = null
 
@@ -138,6 +141,9 @@ class MapController(private val context: Context, val map: MapLibreMap) {
             currentPlan?.let { showRoute(it, altPlans, animate = false) }
             showMetro(metro, metroVisible)
             currentTrip?.let { showTrip(it, fit = false) }
+            currentExtras?.let { showExtras(it) }
+            sun?.let { (az, alt, mode) -> applySun(az, alt, mode) }
+            landmarks?.let { showLandmarks(it) }
             onReady()
         }
     }
@@ -147,6 +153,10 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         style.addImage(IMG_ORIGIN, originDot())
         style.addImage(IMG_FLYOVER, flyoverBadge())
         style.addImage(IMG_LANDMARK, landmarkStar())
+        com.vimaps.app.routing.PoiKind.entries.forEach { style.addImage("vm-poi-${it.name}", emojiBadge(it.emoji, "#FFFFFF")) }
+        style.addImage(IMG_CAMERA, emojiBadge("📷", "#FFE1E1"))
+        style.addSource(GeoJsonSource(SRC_EXTRAS))
+        style.addSource(GeoJsonSource(SRC_LANDMARKS_3D))
         style.addSource(GeoJsonSource(SRC_ALTS))
         style.addSource(GeoJsonSource(SRC_TRIP))
         style.addSource(GeoJsonSource(SRC_TRIP_POINTS))
@@ -284,6 +294,20 @@ class MapController(private val context: Context, val map: MapLibreMap) {
             circleRadius(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(10, 3.5f), Expression.stop(16, 7f))),
             circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP),
         )
+        // Places along the route (petrol, EV, toilets) and speed cameras.
+        style.addLayer(SymbolLayer(L_EXTRAS, SRC_EXTRAS).withProperties(
+            iconImage(get("icon")), iconAllowOverlap(true), iconIgnorePlacement(true),
+            iconSize(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(11, 0.55f), Expression.stop(16, 0.9f))),
+        ).also { it.minZoom = 11.5f })
+
+        // Landmarks: their real OpenStreetMap outlines in warm sandstone, drawn slightly larger
+        // than the plain grey building so they cover it, and Vidhana Soudha's dome on top.
+        val lm = FillExtrusionLayer(L_LANDMARK_BUILDINGS, SRC_LANDMARKS_3D).withProperties(
+            fillExtrusionColor(get("colour")), fillExtrusionHeight(get("top")), fillExtrusionBase(get("base")), fillExtrusionOpacity(1f),
+        )
+        lm.minZoom = 13.5f
+        style.addLayer(lm)
+
         style.addLayer(tripAuto)
         style.addLayer(tripWalk)
         style.addLayer(tripRideCasing)
@@ -466,6 +490,98 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         listOf(L_METRO_CASING, L_METRO, L_METRO_STATIONS, L_METRO_LABELS).forEach { style.getLayer(it)?.setProperties(visibility(v)) }
     }
 
+    /** Sun-driven lighting: the light comes from where the sun is, warmer when it's low. */
+    fun applySun(azimuth: Double, altitude: Double, mode: MapMode) {
+        sun = Triple(azimuth, altitude, mode)
+        val light = map.style?.light ?: return
+        val l = StyleFactory.sunLight(mode, azimuth, altitude)
+        runCatching {
+            light.setAnchor("map")
+            val pos = l.getJSONArray("position")
+            light.setPosition(org.maplibre.android.style.light.Position(pos.getDouble(0).toFloat(), pos.getDouble(1).toFloat(), pos.getDouble(2).toFloat()))
+            light.setColor(l.getString("color"))
+            light.setIntensity(l.getDouble("intensity").toFloat())
+        }
+    }
+
+    /** Petrol pumps, EV chargers, toilets and speed cameras along the shown route. */
+    fun showExtras(extras: com.vimaps.app.routing.RouteExtras?) {
+        currentExtras = extras
+        val style = map.style ?: return
+        if (!styleReady) return
+        val plan = currentPlan
+        val feats = ArrayList<Feature>()
+        extras?.pois?.forEach { p ->
+            feats += Feature.fromGeometry(Point.fromLngLat(p.location.lon, p.location.lat)).also { it.addStringProperty("icon", "vm-poi-${p.kind.name}") }
+        }
+        if (plan != null) extras?.cameras?.forEach { d ->
+            val at = Geo.along(plan.route.geometry, plan.route.cumulative, d)
+            feats += Feature.fromGeometry(Point.fromLngLat(at.lon, at.lat)).also { it.addStringProperty("icon", IMG_CAMERA) }
+        }
+        style.getSourceAs<GeoJsonSource>(SRC_EXTRAS)?.setGeoJson(FeatureCollection.fromFeatures(feats))
+    }
+
+    private fun isNightStyle(style: Style) = runCatching { style.json.contains("ViMaps Night") }.getOrDefault(false)
+
+    /** Landmark buildings in sandstone (gold at night), with stacked-ring domes. */
+    fun showLandmarks(shapes: List<com.vimaps.app.data.LandmarkShape>) {
+        landmarks = shapes
+        val style = map.style ?: return
+        if (!styleReady) return
+        val night = isNightStyle(style)
+        val stone = if (night) "#FFC85A" else "#F1D3A0"
+        val light = if (night) "#FFE3A6" else "#F7E6C8"
+        val feats = ArrayList<Feature>()
+        fun add(ring: List<LatLon>, base: Double, top: Double, colour: String) {
+            feats += Feature.fromGeometry(Polygon.fromLngLats(listOf(ring.map { Point.fromLngLat(it.lon, it.lat) }))).also {
+                it.addNumberProperty("base", base); it.addNumberProperty("top", top); it.addStringProperty("colour", colour)
+            }
+        }
+        fun circle(c: LatLon, r: Double) = (0..32).map { i ->
+            val a = Math.toRadians(i * 360.0 / 32)
+            LatLon(c.lat + r * Math.cos(a) / 111_320.0, c.lon + r * Math.sin(a) / (111_320.0 * Math.cos(Math.toRadians(c.lat))))
+        }
+        for (sh in shapes) {
+            add(grow(sh.outline, 0.6), sh.minHeight, sh.height + 0.6, stone)
+            val d = sh.dome ?: continue
+            val roof = sh.height + 0.6
+            val r = d.radius
+            val drumTop = roof + 4
+            add(circle(d.centre, r * 0.85), roof, drumTop, stone)
+            val domeH = (d.top - 7 - drumTop).coerceAtLeast(6.0)
+            val steps = 8
+            for (k in 0 until steps) {
+                val t0 = Math.PI / 2 * k / steps; val t1 = Math.PI / 2 * (k + 1) / steps
+                add(circle(d.centre, r * Math.cos(t0)), drumTop + domeH * Math.sin(t0), drumTop + domeH * Math.sin(t1), light)
+            }
+            add(circle(d.centre, 1.8), drumTop + domeH, drumTop + domeH + 3.5, stone)
+            add(circle(d.centre, 0.5), drumTop + domeH + 3.5, d.top, "#C9A24A")
+        }
+        style.getSourceAs<GeoJsonSource>(SRC_LANDMARKS_3D)?.setGeoJson(FeatureCollection.fromFeatures(feats))
+    }
+
+    /** Pushes each vertex [m] metres away from the outline's centre. */
+    private fun grow(ring: List<LatLon>, m: Double): List<LatLon> {
+        val c = LatLon(ring.map { it.lat }.average(), ring.map { it.lon }.average())
+        return ring.map { p ->
+            val d = Geo.distance(c, p).coerceAtLeast(1.0)
+            val k = (d + m) / d
+            LatLon(c.lat + (p.lat - c.lat) * k, c.lon + (p.lon - c.lon) * k)
+        }
+    }
+
+    private fun emojiBadge(emoji: String, bg: String): Bitmap {
+        val s = dp(30f).toInt()
+        val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp); val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.color = Color.argb(90, 0, 0, 0); c.drawCircle(s / 2f, s / 2f + dp(1f), s / 2f - dp(1f), p)
+        p.color = Color.parseColor(bg); c.drawCircle(s / 2f, s / 2f, s / 2f - dp(2f), p)
+        p.textSize = s * 0.5f; p.textAlign = Paint.Align.CENTER
+        val fm = p.fontMetrics
+        c.drawText(emoji, s / 2f, s / 2f - (fm.ascent + fm.descent) / 2, p)
+        return bmp
+    }
+
     /** Draws a metro trip; null clears it. */
     fun showTrip(trip: com.vimaps.app.routing.MetroTrip?, fit: Boolean = true) {
         currentTrip = trip
@@ -574,7 +690,8 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         altPlans = emptyList()
         routeAnim?.cancel(); flyAnim?.cancel(); pulseAnim?.cancel()
         val style = map.style ?: return
-        listOf(SRC_ROUTE, SRC_ALTS, SRC_FLYOVER_LINE, SRC_FLYOVER_3D, SRC_BELOW, SRC_POINTS, SRC_FOCUS).forEach {
+        currentExtras = null
+        listOf(SRC_ROUTE, SRC_ALTS, SRC_EXTRAS, SRC_FLYOVER_LINE, SRC_FLYOVER_3D, SRC_BELOW, SRC_POINTS, SRC_FOCUS).forEach {
             style.getSourceAs<GeoJsonSource>(it)?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
         }
     }
@@ -830,6 +947,12 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         private const val L_METRO_LABELS = "vm-metro-labels"
         private const val L_LANDMARKS = "vm-landmarks"
         private const val SRC_TRIP = "vm-trip"
+        private const val SRC_EXTRAS = "vm-extras"
+        private const val SRC_LANDMARKS_3D = "vm-landmarks-3d"
+        private const val L_EXTRAS = "vm-extras"
+        private const val L_LANDMARK_BUILDINGS = "vm-landmark-buildings"
+        private const val IMG_CAMERA = "vm-camera"
+
         private const val SRC_TRIP_POINTS = "vm-trip-points"
         private const val L_TRIP_RIDE = "vm-trip-ride"
         private const val L_TRIP_RIDE_CASING = "vm-trip-ride-casing"

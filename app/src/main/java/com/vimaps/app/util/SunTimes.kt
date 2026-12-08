@@ -26,6 +26,27 @@ object SunTimes {
         return (noon - 4 * ha) to (noon + 4 * ha)
     }
 
+    /**
+     * Where the sun is at [millis]: azimuth (degrees clockwise from north) and altitude
+     * (degrees above the horizon, negative at night).
+     */
+    fun position(millis: Long, lat: Double, lon: Double): Pair<Double, Double> {
+        val c = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = millis }
+        val doy = c.get(Calendar.DAY_OF_YEAR)
+        val minutes = c.get(Calendar.HOUR_OF_DAY) * 60.0 + c.get(Calendar.MINUTE) + c.get(Calendar.SECOND) / 60.0
+        val g = 2 * PI / 365 * (doy - 1 + (minutes / 60 - 12) / 24)
+        val eqTime = 229.18 * (0.000075 + 0.001868 * cos(g) - 0.032077 * sin(g) - 0.014615 * cos(2 * g) - 0.040849 * sin(2 * g))
+        val decl = 0.006918 - 0.399912 * cos(g) + 0.070257 * sin(g) - 0.006758 * cos(2 * g) +
+            0.000907 * sin(2 * g) - 0.002697 * cos(3 * g) + 0.00148 * sin(3 * g)
+        val tst = minutes + eqTime + 4 * lon
+        val ha = rad(tst / 4 - 180)
+        val phi = rad(lat)
+        val cosZ = (sin(phi) * sin(decl) + cos(phi) * cos(decl) * cos(ha)).coerceIn(-1.0, 1.0)
+        val zenith = acos(cosZ)
+        val az = deg(kotlin.math.atan2(sin(ha), cos(ha) * sin(phi) - tan(decl) * cos(phi))) + 180
+        return ((az + 360) % 360) to (90 - deg(zenith))
+    }
+
     /** True between sunset and sunrise at [lat],[lon] for the instant [millis]. */
     fun isNight(millis: Long, lat: Double, lon: Double): Boolean {
         val c = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = millis }
