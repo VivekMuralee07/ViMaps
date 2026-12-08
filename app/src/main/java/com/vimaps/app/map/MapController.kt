@@ -248,11 +248,101 @@ class MapController(private val context: Context, val map: MapLibreMap) {
 
     // ------------------------------------------------------------------ route
 
-    fun showDestinationPreview(p: LatLon?) {
+    fun showDestinationPreview(p: LatLon?, fly: Boolean = true) {
         val src = map.style?.getSourceAs<GeoJsonSource>(SRC_DEST_PREVIEW) ?: return
         src.setGeoJson(if (p == null) FeatureCollection.fromFeatures(emptyList()) else
             FeatureCollection.fromFeature(Feature.fromGeometry(Point.fromLngLat(p.lon, p.lat))))
-        if (p != null) flyTo(CameraSpec(p, 16.4, 58.0, map.cameraPosition.bearing), 1800)
+        if (p == null) return
+        if (fly) {
+            flyTo(CameraSpec(p, 16.4, 58.0, map.cameraPosition.bearing), 1800)
+        } else {
+            // Tapped on the map: just glide the pin into view, keep the user's zoom and tilt.
+            stopOrbit()
+            map.animateCamera(CameraUpdateFactory.newLatLng(LatLng(p.lat, p.lon)), 700)
+        }
+    }
+
+    // ----------------------------------------------------------- tap & find
+
+    /**
+     * The named map feature under a tap (shop, bus stop, park, road, building...), searched
+     * in a finger-sized box around [screen]. Labels/icons win over areas, which win over roads.
+     */
+    fun placeAt(screen: android.graphics.PointF, tapped: LatLon): com.vimaps.app.data.Place? {
+        val r = 22f * context.resources.displayMetrics.density
+        val box = android.graphics.RectF(screen.x - r, screen.y - r, screen.x + r, screen.y + r)
+        val features = try { map.queryRenderedFeatures(box) } catch (e: Exception) { return null }
+        val ranked = features.mapNotNull { f ->
+            val name = featureName(f) ?: return@mapNotNull null
+            val rank = when (f.geometry()) {
+                is Point -> 0 // POI icons and labels
+                is Polygon, is org.maplibre.geojson.MultiPolygon -> 1 // parks, campuses, named buildings
+                else -> 2 // roads
+            }
+            Triple(rank, name, f)
+        }.sortedBy { it.first }
+        val best = ranked.firstOrNull() ?: return null
+        val f = best.third
+        val where = (f.geometry() as? Point)?.let { LatLon(it.latitude(), it.longitude()) } ?: tapped
+        return com.vimaps.app.data.Place(best.second, describe(f), where, categoryOf(f))
+    }
+
+    /** Instant, offline search over everything named in the map tiles already loaded on the phone. */
+    fun searchLoaded(query: String, limit: Int = 5): List<com.vimaps.app.data.Place> {
+        val q = query.trim().lowercase()
+        if (q.length < 2) return emptyList()
+        val src = map.style?.getSourceAs<VectorSource>("openmaptiles") ?: return emptyList()
+        val center = map.cameraPosition.target?.let { LatLon(it.latitude, it.longitude) }
+        val features = try {
+            src.querySourceFeatures(arrayOf("poi", "transportation_name", "place", "aerodrome_label", "water_name", "park"), null)
+        } catch (e: Exception) { return emptyList() }
+        return features.mapNotNull { f ->
+            val name = featureName(f) ?: return@mapNotNull null
+            val n = name.lowercase()
+            val score = when {
+                n.startsWith(q) -> 0
+                n.split(' ', '-', '.').any { it.startsWith(q) } -> 1
+                n.contains(q) -> 2
+                else -> return@mapNotNull null
+            }
+            val at = when (val g = f.geometry()) {
+                is Point -> LatLon(g.latitude(), g.longitude())
+                is LineString -> g.coordinates()[g.coordinates().size / 2].let { LatLon(it.latitude(), it.longitude()) }
+                is org.maplibre.geojson.MultiLineString -> g.coordinates().first().let { it[it.size / 2] }.let { LatLon(it.latitude(), it.longitude()) }
+                else -> return@mapNotNull null
+            }
+            Triple(score, center?.let { Geo.distance(it, at) } ?: 0.0, com.vimaps.app.data.Place(name, describe(f), at, categoryOf(f)))
+        }
+            .sortedWith(compareBy({ it.first }, { it.second }))
+            .map { it.third }
+            .distinctBy { it.name.lowercase() }
+            .take(limit)
+    }
+
+    private fun featureName(f: Feature): String? =
+        listOf("name:en", "name_en", "name", "name_int").firstNotNullOfOrNull { k ->
+            runCatching { f.getStringProperty(k) }.getOrNull()?.takeIf { it.isNotBlank() }
+        }
+
+    private fun describe(f: Feature): String {
+        val cls = runCatching { f.getStringProperty("class") }.getOrNull()?.replace('_', ' ')
+        val sub = runCatching { f.getStringProperty("subclass") }.getOrNull()?.replace('_', ' ')
+        val kind = (sub ?: cls)?.replaceFirstChar { it.uppercase() }
+        return kind ?: "Place"
+    }
+
+    private fun categoryOf(f: Feature): com.vimaps.app.data.Place.Category {
+        val c = (runCatching { f.getStringProperty("class") }.getOrNull() ?: "") + " " +
+            (runCatching { f.getStringProperty("subclass") }.getOrNull() ?: "")
+        return when {
+            listOf("bus", "railway", "rail", "station", "aerodrome", "airport", "transit").any { c.contains(it) } -> com.vimaps.app.data.Place.Category.TRANSIT
+            listOf("park", "garden", "grass", "zoo").any { c.contains(it) } -> com.vimaps.app.data.Place.Category.PARK
+            listOf("shop", "mall", "grocery", "clothing", "fast food", "restaurant", "cafe").any { c.contains(it) } -> com.vimaps.app.data.Place.Category.SHOPPING
+            listOf("office", "commercial", "college", "school").any { c.contains(it) } -> com.vimaps.app.data.Place.Category.TECH
+            listOf("motorway", "trunk", "primary", "secondary", "tertiary", "minor", "service").any { c.contains(it) } -> com.vimaps.app.data.Place.Category.JUNCTION
+            listOf("attraction", "monument", "place of worship", "museum", "town hall").any { c.contains(it) } -> com.vimaps.app.data.Place.Category.LANDMARK
+            else -> com.vimaps.app.data.Place.Category.CUSTOM
+        }
     }
 
     fun showRoute(plan: RoutePlan, animate: Boolean = true) {

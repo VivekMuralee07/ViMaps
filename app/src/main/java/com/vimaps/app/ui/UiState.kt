@@ -68,4 +68,5 @@ interface MapActions {
     fun onToggleVoice() {}
     fun onDismissError() {}
     fun onMapLongPress(p: LatLon) {}
+    fun onMapTap(p: LatLon, feature: Place?) {}
 }

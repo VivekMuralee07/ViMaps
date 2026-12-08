@@ -58,6 +58,11 @@ class ScreenshotTest {
     @Test fun openingPhoto3d() = shot("1_opening_photo_3d", "photo_3d", UiState(showSplash = false))
     @Test fun openingCity3d() = shot("2_opening_city_3d", "city_3d", UiState(showSplash = false, mode = MapMode.CITY_3D))
     @Test fun openingNight3d() = shot("3_opening_night_3d", "night_3d", UiState(showSplash = false, mode = MapMode.NIGHT_3D))
+    @Test fun tappedPlace() = shot(
+        "5_tapped_place", "photo_3d",
+        UiState(showSplash = false, sheet = Sheet.PLACE, query = "Vidhana Soudha",
+            selectedPlace = Bengaluru.places.first { it.name == "Vidhana Soudha" }.copy(area = "Attraction · Ambedkar Veedhi, Sampangi Rama Nagara")),
+    )
     @Test fun splash() = shot("0_splash", "photo_3d", UiState(showSplash = true))
 
     @Test fun routeWithFlyover() {

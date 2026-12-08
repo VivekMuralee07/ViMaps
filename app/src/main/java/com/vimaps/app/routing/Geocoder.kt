@@ -19,10 +19,22 @@ import java.util.concurrent.TimeUnit
  *   is unreachable. Its usage policy forbids search-as-you-type, so it's never called per keystroke.
  */
 class Geocoder(
+    // Short timeouts: a slow/unreachable service must not stall the search box.
     private val http: OkHttpClient = OsrmClient.defaultHttp.newBuilder()
-        .connectTimeout(8, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build(),
+        .connectTimeout(3, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).callTimeout(6, TimeUnit.SECONDS).build(),
 ) {
     @Volatile private var lastNominatimCall = 0L
+
+    /** Recent answers, so retyping or going back to a query is instant. */
+    private val cache = object : LinkedHashMap<String, List<Place>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Place>>?) = size > 60
+    }
+
+    fun cached(service: String, query: String): List<Place>? =
+        synchronized(cache) { cache["$service|${query.lowercase().trim()}"] }
+
+    private fun remember(service: String, query: String, result: List<Place>): List<Place> =
+        result.also { synchronized(cache) { cache["$service|${query.lowercase().trim()}"] = it } }
 
     /** Throws on network/server errors so the caller can tell "no results" from "offline". */
     fun photon(query: String, limit: Int = 10): List<Place> {
@@ -37,16 +49,14 @@ class Geocoder(
                 String.format(Locale.US, "%.2f,%.2f,%.2f,%.2f", Bengaluru.WEST, Bengaluru.SOUTH, Bengaluru.EAST, Bengaluru.NORTH),
             )
             .build()
-        return parsePhoton(get(url.toString()))
+        cached("photon", query)?.let { return it }
+        return remember("photon", query, parsePhoton(get(url.toString())))
     }
 
     /** Throws on network/server errors. Rate-limited to 1 request/second per the Nominatim policy. */
     fun nominatim(query: String, limit: Int = 10): List<Place> {
-        synchronized(this) {
-            val wait = 1100 - (System.currentTimeMillis() - lastNominatimCall)
-            if (wait > 0) Thread.sleep(wait)
-            lastNominatimCall = System.currentTimeMillis()
-        }
+        cached("nominatim", query)?.let { return it }
+        throttleNominatim()
         val url = "https://nominatim.openstreetmap.org/search".toHttpUrl().newBuilder()
             .addQueryParameter("q", query)
             .addQueryParameter("format", "jsonv2")
@@ -59,7 +69,28 @@ class Geocoder(
             )
             .addQueryParameter("bounded", "1")
             .build()
-        return parseNominatim(get(url.toString()))
+        return remember("nominatim", query, parseNominatim(get(url.toString())))
+    }
+
+    /** "What's here?": the name and address of a tapped point (one request per tap). */
+    fun reverse(p: LatLon): Place? {
+        throttleNominatim()
+        val url = "https://nominatim.openstreetmap.org/reverse".toHttpUrl().newBuilder()
+            .addQueryParameter("lat", String.format(Locale.US, "%.6f", p.lat))
+            .addQueryParameter("lon", String.format(Locale.US, "%.6f", p.lon))
+            .addQueryParameter("format", "jsonv2")
+            .addQueryParameter("zoom", "18")
+            .addQueryParameter("accept-language", "en")
+            .build()
+        return parseReverse(get(url.toString()), p)
+    }
+
+    private fun throttleNominatim() {
+        synchronized(this) {
+            val wait = 1100 - (System.currentTimeMillis() - lastNominatimCall)
+            if (wait > 0) Thread.sleep(wait)
+            lastNominatimCall = System.currentTimeMillis()
+        }
     }
 
     private fun get(url: String): String =
@@ -80,6 +111,22 @@ class Geocoder(
                     .map { p.optString(it) }.firstOrNull { it.isNotBlank() && it != name } ?: Bengaluru.NAME
                 Place(name, area, LatLon(c.getDouble(1), c.getDouble(0)), Place.Category.CUSTOM)
             }.filter { Bengaluru.contains(it.location) }.distinctBy { it.name + it.area }
+        }
+
+        /** Nominatim /reverse → a Place at the tapped point [at], named after what's there. */
+        fun parseReverse(json: String, at: LatLon): Place? {
+            val o = JSONObject(json)
+            if (o.has("error")) return null
+            val parts = o.optString("display_name").split(", ").map { it.trim() }.filter { it.isNotEmpty() }
+            val addr = o.optJSONObject("address")
+            val name = o.optString("name").ifBlank {
+                listOfNotNull(addr?.optString("house_number")?.ifBlank { null }, addr?.optString("road")?.ifBlank { null })
+                    .joinToString(" ").ifBlank { parts.firstOrNull().orEmpty() }
+            }.ifBlank { return null }
+            val area = parts.filter { it != name && !it.all(Char::isDigit) && !name.contains(it) }
+                .filterNot { it in setOf("Karnataka", "India", "Bangalore Urban", "Bengaluru", "Bangalore") }
+                .take(2).joinToString(", ").ifBlank { Bengaluru.NAME }
+            return Place(name, area, at, Place.Category.CUSTOM)
         }
 
         fun parseNominatim(json: String): List<Place> {

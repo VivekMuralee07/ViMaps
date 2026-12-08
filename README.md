@@ -3,9 +3,9 @@
 A personal Android map app in Kotlin that shows Bengaluru in 3D, with detailed directions and clear flyover guidance.
 It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) and costs nothing to run: every map, imagery, routing and search service it uses is free and needs no API key.
 
-| Splash | Opening: Photo 3D | City 3D | Night 3D | Route with flyover |
-|---|---|---|---|---|
-| ![](docs/screenshots/0_splash.png) | ![](docs/screenshots/1_opening_photo_3d.png) | ![](docs/screenshots/2_opening_city_3d.png) | ![](docs/screenshots/3_opening_night_3d.png) | ![](docs/screenshots/4_route_flyover.png) |
+| Splash | Opening: Photo 3D | City 3D | Night 3D | Route with flyover | Tapped place |
+|---|---|---|---|---|---|
+| ![](docs/screenshots/0_splash.png) | ![](docs/screenshots/1_opening_photo_3d.png) | ![](docs/screenshots/2_opening_city_3d.png) | ![](docs/screenshots/3_opening_night_3d.png) | ![](docs/screenshots/4_route_flyover.png) | ![](docs/screenshots/5_tapped_place.png) |
 
 ## Features
 
@@ -14,6 +14,10 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 - **City 3D** is a clean daytime look; **Night 3D** is a dark look with glowing buildings.
 - Every flyover and bridge in the city is outlined in amber in all three looks.
 - The app opens with a camera sweep onto Vidhana Soudha and Cubbon Park, then slowly circles the view until you touch the map.
+
+**Tap and search**
+- Tap any shop, bus stop, park, road or building on the map to open its card with a Directions button. The address is filled in from Nominatim a moment later.
+- Search shows instant results from landmarks and from places already loaded on the map. Online results then come from Photon, or from Nominatim if Photon is down or finds nothing.
 
 **Detailed directions (no traffic data)**
 - Each step names the road and its NH/SH number and says how long you stay on it, in distance and time.

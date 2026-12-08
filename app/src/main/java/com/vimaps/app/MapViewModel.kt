@@ -38,7 +38,7 @@ import kotlinx.coroutines.withContext
 sealed interface MapCommand {
     data class SetMode(val mode: MapMode) : MapCommand
     data class FlyTo(val camera: CameraSpec) : MapCommand
-    data class PreviewDestination(val p: LatLon?) : MapCommand
+    data class PreviewDestination(val p: LatLon?, val fly: Boolean = true) : MapCommand
     data class ShowRoute(val plan: RoutePlan) : MapCommand
     data class FocusGuidance(val item: GuidanceItem) : MapCommand
     data object ClearRoute : MapCommand
@@ -62,6 +62,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     private var searchJob: Job? = null
     private var navigator: Navigator? = null
 
+    /** Set by the map host: instant offline search over places in the loaded map tiles. */
+    var tileSearch: ((String) -> List<Place>)? = null
+    private var instant: List<Place> = emptyList()
+    private var tapJob: Job? = null
+
     /** Set by the map host: reads bridges from the currently loaded vector tiles. */
     var bridgesFromTiles: (() -> List<BridgeLine>)? = null
 
@@ -70,30 +75,39 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     override fun onSplashFinished() = _state.update { it.copy(showSplash = false) }
 
     override fun onQueryChange(q: String) {
+        val query = q.trim()
+        // 1) Instant: built-in landmarks + everything named in the map tiles already on the phone.
+        instant = (Bengaluru.search(query, 4) + (if (query.length >= 2) runCatching { tileSearch?.invoke(query) }.getOrNull().orEmpty() else emptyList()))
+            .distinctBy { it.name.lowercase() }
+        val cached = listOfNotNull(geocoder.cached("photon", query), geocoder.cached("nominatim", query)).flatten()
         // Typing always (re)opens the results, even if the box never lost focus.
         _state.update {
             it.copy(
-                query = q, searchActive = true, suggestions = Bengaluru.search(q),
-                searchStatus = if (q.trim().length >= 3) SearchStatus.SEARCHING else SearchStatus.IDLE,
+                query = q, searchActive = true, suggestions = merge(instant, cached),
+                searchStatus = if (query.length >= 3 && cached.isEmpty()) SearchStatus.SEARCHING else SearchStatus.IDLE,
             )
         }
         searchJob?.cancel()
-        if (q.trim().length < 3) return
+        if (query.length < 3 || cached.isNotEmpty()) return
+        // 2) Online, as soon as typing pauses briefly. Photon is built for search-as-you-type;
+        //    if it's down or finds nothing, go straight to Nominatim (no extra waiting).
         searchJob = viewModelScope.launch {
-            delay(350)
-            val photon = withContext(Dispatchers.IO) { runCatching { geocoder.photon(q.trim()) } }
-            var remote = photon.getOrDefault(emptyList())
-            var unreachable = photon.isFailure
-            if (photon.isFailure) {
-                // Photon down or blocked on this network: fall back to Nominatim once typing pauses.
-                delay(900)
-                val nom = withContext(Dispatchers.IO) { runCatching { geocoder.nominatim(q.trim()) } }
-                remote = nom.getOrDefault(emptyList())
-                unreachable = nom.isFailure
+            delay(250)
+            val photon = withContext(Dispatchers.IO) { runCatching { geocoder.photon(query) } }
+            val found = photon.getOrDefault(emptyList())
+            if (found.isNotEmpty()) {
+                publishResults(q, found, unreachable = false)
+                return@launch
             }
-            publishResults(q, remote, unreachable)
+            val nom = withContext(Dispatchers.IO) { runCatching { geocoder.nominatim(query) } }
+            publishResults(q, nom.getOrDefault(emptyList()), unreachable = photon.isFailure && nom.isFailure)
         }
     }
+
+    private fun merge(local: List<Place>, remote: List<Place>): List<Place> =
+        (local + remote)
+            .distinctBy { it.name.lowercase() + "@" + (it.location.lat * 500).toInt() + "," + (it.location.lon * 500).toInt() }
+            .take(12)
 
     override fun onSearchSubmit() {
         val q = _state.value.query.trim()
@@ -115,9 +129,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     private fun publishResults(q: String, remote: List<Place>, unreachable: Boolean) {
         _state.update { s ->
             if (s.query != q) return@update s
-            val merged = (Bengaluru.search(q, 3) + remote)
-                .distinctBy { it.name.lowercase() + "@" + (it.location.lat * 500).toInt() + "," + (it.location.lon * 500).toInt() }
-                .take(10)
+            val merged = merge(instant, remote)
             s.copy(
                 suggestions = merged,
                 searchStatus = when {
@@ -136,15 +148,43 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         )
     }
 
-    override fun onPlaceChosen(place: Place) {
+    override fun onPlaceChosen(place: Place) = selectPlace(place, fly = true)
+
+    private fun selectPlace(place: Place, fly: Boolean) {
         searchJob?.cancel()
         _state.update { it.copy(selectedPlace = place, query = place.name, searchActive = false, searchStatus = SearchStatus.IDLE, sheet = Sheet.PLACE) }
-        send(MapCommand.PreviewDestination(place.location))
+        send(MapCommand.PreviewDestination(place.location, fly))
+    }
+
+    /**
+     * A tap on the map. [feature] is the named place under the finger (from the map tiles), if any.
+     * The card opens instantly; the address is filled in from Nominatim a moment later.
+     */
+    override fun onMapTap(p: LatLon, feature: Place?) {
+        val s = _state.value
+        if (s.sheet == Sheet.ROUTE || s.sheet == Sheet.NAVIGATING || s.flyThroughAt != null) return
+        if (s.searchActive) { onSearchActive(false); return }
+        val first = feature ?: Place("Selected location", "Looking up address…", p, Place.Category.CUSTOM)
+        selectPlace(first, fly = false)
+        tapJob?.cancel()
+        tapJob = viewModelScope.launch {
+            val found = withContext(Dispatchers.IO) { runCatching { geocoder.reverse(first.location) }.getOrNull() }
+            _state.update { st ->
+                if (st.selectedPlace != first) return@update st
+                val better = when {
+                    feature == null && found != null -> found
+                    feature == null -> first.copy(name = "Dropped pin", area = String.format(java.util.Locale.US, "%.5f, %.5f", p.lat, p.lon))
+                    found != null -> feature.copy(area = listOf(feature.area, found.area).filter { it.isNotBlank() }.joinToString(" · "))
+                    else -> feature
+                }
+                st.copy(selectedPlace = better, query = better.name)
+            }
+        }
     }
 
     override fun onMapLongPress(p: LatLon) {
         if (_state.value.sheet == Sheet.NAVIGATING) return
-        onPlaceChosen(Place("Dropped pin", String.format(java.util.Locale.US, "%.5f, %.5f", p.lat, p.lon), p, Place.Category.CUSTOM))
+        onMapTap(p, null)
     }
 
     override fun onChooseOrigin(place: Place?) {

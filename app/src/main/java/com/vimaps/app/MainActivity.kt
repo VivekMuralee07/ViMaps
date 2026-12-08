@@ -100,6 +100,12 @@ private fun MapHost(vm: MapViewModel, splashShowing: Boolean) {
             val c = MapController(context, map)
             controller = c
             vm.bridgesFromTiles = { c.bridgesFromTiles() }
+            vm.tileSearch = { q -> c.searchLoaded(q) }
+            map.addOnMapClickListener { p ->
+                val at = LatLon(p.latitude, p.longitude)
+                vm.onMapTap(at, c.placeAt(map.projection.toScreenLocation(p), at))
+                true
+            }
             map.addOnMapLongClickListener { p -> vm.onMapLongPress(LatLon(p.latitude, p.longitude)); true }
             scope.launch {
                 try {
@@ -133,7 +139,7 @@ private fun MapHost(vm: MapViewModel, splashShowing: Boolean) {
                     try { c.applyStyle(styles.style(cmd.mode)) } catch (e: Exception) { vm.showError(e.message ?: "Map style unavailable") }
                 }
                 is MapCommand.FlyTo -> c.flyTo(cmd.camera)
-                is MapCommand.PreviewDestination -> c.showDestinationPreview(cmd.p)
+                is MapCommand.PreviewDestination -> c.showDestinationPreview(cmd.p, cmd.fly)
                 is MapCommand.ShowRoute -> c.showRoute(cmd.plan)
                 is MapCommand.FocusGuidance -> c.focusGuidance(cmd.item)
                 MapCommand.ClearRoute -> c.clearRoute()

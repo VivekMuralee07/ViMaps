@@ -355,7 +355,7 @@ private fun ExploreDeck(actions: MapActions) {
                 Text("Namaskara", color = VM.TextDim, style = MaterialTheme.typography.labelMedium)
                 Text("Explore Bengaluru in 3D", color = VM.Text, style = MaterialTheme.typography.titleLarge)
             }
-            Pill("LONG-PRESS TO PIN", Brush.linearGradient(listOf(Color(0xCC0D1530), Color(0xCC0D1530))), VM.TextDim)
+            Pill("TAP ANY PLACE", Brush.linearGradient(listOf(Color(0xCC0D1530), Color(0xCC0D1530))), VM.TextDim)
         }
         Spacer(Modifier.height(12.dp))
         LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
