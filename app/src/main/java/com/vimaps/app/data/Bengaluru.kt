@@ -81,6 +81,9 @@ object Bengaluru {
         Place("Hosur Road Elevated Expressway", "Bommanahalli", LatLon(12.8920, 77.6410), Place.Category.JUNCTION),
     )
 
+    /** Start point used when no GPS fix is available and none was chosen. */
+    val DEFAULT_ORIGIN: Place get() = places.first { it.name.startsWith("KSR") }
+
     fun search(query: String, limit: Int = 6): List<Place> {
         val q = query.trim().lowercase()
         if (q.isEmpty()) return places.take(limit)

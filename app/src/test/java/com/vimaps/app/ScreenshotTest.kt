@@ -63,6 +63,15 @@ class ScreenshotTest {
         UiState(showSplash = false, sheet = Sheet.PLACE, query = "Vidhana Soudha",
             selectedPlace = Bengaluru.places.first { it.name == "Vidhana Soudha" }.copy(area = "Attraction · Ambedkar Veedhi, Sampangi Rama Nagara")),
     )
+    @Test fun choosingStartPoint() = shot(
+        "6_choose_start", "photo_3d",
+        UiState(
+            showSplash = false, sheet = Sheet.PLACE, searchActive = true,
+            searchTarget = com.vimaps.app.ui.SearchTarget.ORIGIN, query = "",
+            selectedPlace = Bengaluru.places.first { it.name == "Electronic City" },
+            suggestions = Bengaluru.search(""),
+        ),
+    )
     @Test fun splash() = shot("0_splash", "photo_3d", UiState(showSplash = true))
 
     @Test fun routeWithFlyover() {

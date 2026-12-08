@@ -68,6 +68,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.runtime.remember
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.text.KeyboardActions
@@ -134,8 +138,9 @@ fun MapScreen(
                     2 -> NavBanner(state)
                     1 -> FlyThroughHud(state, actions)
                     else -> Column {
-                        SearchBar(state, actions)
-                        AnimatedVisibility(state.searchActive && (state.suggestions.isNotEmpty() || state.query.isNotBlank())) {
+                        if (state.sheet == Sheet.ROUTE || state.searchTarget == SearchTarget.ORIGIN) RouteFields(state, actions)
+                        else SearchBar(state, actions)
+                        AnimatedVisibility(state.searchActive && (state.suggestions.isNotEmpty() || state.query.isNotBlank() || state.searchTarget == SearchTarget.ORIGIN)) {
                             Suggestions(state, actions)
                         }
                         AnimatedVisibility(!state.searchActive && state.sheet == Sheet.NONE) {
@@ -243,6 +248,79 @@ private fun SearchBar(state: UiState, actions: MapActions) {
     }
 }
 
+/**
+ * Two-field From / To panel shown while planning a route. Tap a field to search for it;
+ * the arrows swap start and destination.
+ */
+@Composable
+private fun RouteFields(state: UiState, actions: MapActions) {
+    val focus = LocalFocusManager.current
+    LaunchedEffect(state.searchActive) { if (!state.searchActive) focus.clearFocus() }
+    Glass(Modifier.padding(horizontal = 14.dp).fillMaxWidth(), shape = RoundedCornerShape(26.dp)) {
+        Row(Modifier.padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                RouteField(
+                    label = "FROM", color = VM.Teal, value = state.originLabel, placeholder = "Search starting point",
+                    editing = state.searchActive && state.searchTarget == SearchTarget.ORIGIN, state = state, actions = actions,
+                ) { actions.onEditField(SearchTarget.ORIGIN) }
+                Box(Modifier.padding(start = 22.dp).fillMaxWidth().height(1.dp).background(VM.Stroke))
+                RouteField(
+                    label = "TO", color = VM.Rose, value = state.selectedPlace?.name.orEmpty(), placeholder = "Search destination",
+                    editing = state.searchActive && state.searchTarget == SearchTarget.DESTINATION, state = state, actions = actions,
+                ) { actions.onEditField(SearchTarget.DESTINATION) }
+            }
+            if (state.searchActive) {
+                Icon(
+                    Icons.Filled.Close, "Cancel", tint = VM.TextDim,
+                    modifier = Modifier.size(44.dp).clip(CircleShape).clickable { actions.onSearchActive(false) }.padding(11.dp),
+                )
+            } else {
+                Icon(
+                    Icons.Filled.SwapVert, "Swap start and destination", tint = VM.Text,
+                    modifier = Modifier.size(44.dp).clip(CircleShape).background(VM.GlassLight).clickable(onClick = actions::onSwapEnds).padding(10.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RouteField(
+    label: String, color: Color, value: String, placeholder: String, editing: Boolean,
+    state: UiState, actions: MapActions, onEdit: () -> Unit,
+) {
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(editing) { if (editing) runCatching { focusRequester.requestFocus() } }
+    Row(
+        Modifier.fillMaxWidth().height(48.dp).clickable(enabled = !editing, onClick = onEdit),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(10.dp).clip(CircleShape).background(color))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(label, color = VM.TextFaint, style = MaterialTheme.typography.labelSmall)
+            if (editing) {
+                Box {
+                    if (state.query.isEmpty()) Text(placeholder, color = VM.TextDim, style = MaterialTheme.typography.bodyLarge)
+                    BasicTextField(
+                        value = state.query,
+                        onValueChange = actions::onQueryChange,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = VM.Text),
+                        cursorBrush = SolidColor(color),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { actions.onSearchSubmit() }),
+                        modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+                    )
+                }
+            } else {
+                Text(value.ifBlank { placeholder }, color = if (value.isBlank()) VM.TextDim else VM.Text,
+                    style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
 @Composable
 private fun ModeSwitcher(mode: MapMode, actions: MapActions) {
     Row(Modifier.padding(start = 14.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -302,6 +380,21 @@ private fun QuickChips(actions: MapActions) {
 private fun Suggestions(state: UiState, actions: MapActions) {
     Glass(Modifier.padding(14.dp).fillMaxWidth()) {
         LazyColumn(Modifier.heightIn(max = 440.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
+            if (state.searchTarget == SearchTarget.ORIGIN) item {
+                Row(
+                    Modifier.fillMaxWidth().clickable { actions.onUseMyLocation() }.padding(horizontal = 16.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(36.dp).clip(CircleShape).background(VM.Teal.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.MyLocation, null, tint = VM.Teal, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text("Your location", color = VM.Text, style = MaterialTheme.typography.titleSmall)
+                        Text(if (state.myLocation != null) "Start from where you are (GPS)" else "Waiting for GPS…", color = VM.TextDim, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
             items(state.suggestions) { p ->
                 Row(
                     Modifier.fillMaxWidth().clickable { actions.onPlaceChosen(p) }.padding(horizontal = 16.dp, vertical = 11.dp),
@@ -394,15 +487,25 @@ private fun PlaceCard(p: Place, state: UiState, actions: MapActions) {
                 }
                 CloseButton(actions::onCloseSheet)
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
+            // Starting point: tap to search for a different one.
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(VM.GlassLight)
+                    .clickable { actions.onEditField(SearchTarget.ORIGIN) }.padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(10.dp).clip(CircleShape).background(VM.Teal))
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("FROM", color = VM.TextFaint, style = MaterialTheme.typography.labelSmall)
+                    Text(state.originLabel, color = VM.Text, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text("Change", color = VM.Teal, style = MaterialTheme.typography.labelMedium)
+            }
+            Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 PrimaryButton("Directions", Icons.Filled.Directions, Modifier.weight(1f), onClick = actions::onDirections)
                 SecondaryButton("From here", Icons.Filled.TripOrigin) { actions.onChooseOrigin(p) }
-            }
-            state.origin?.let {
-                Spacer(Modifier.height(10.dp))
-                Text("Start point: ${it.name}", color = VM.TextDim, style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.clickable { actions.onChooseOrigin(null) })
             }
         }
     }
@@ -419,9 +522,11 @@ private fun RouteSheet(state: UiState, actions: MapActions) {
             Box(Modifier.align(Alignment.CenterHorizontally).width(42.dp).height(4.dp).clip(CircleShape).background(VM.Stroke))
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
+                // From / To are edited in the panel at the top of the screen.
                 Column(Modifier.weight(1f)) {
-                    Endpoint(VM.Teal, plan?.originName ?: (state.origin?.name ?: "Your location"))
-                    Endpoint(VM.Rose, plan?.destinationName ?: state.selectedPlace?.name.orEmpty())
+                    Text("ROUTE TO", color = VM.TextFaint, style = MaterialTheme.typography.labelSmall)
+                    Text(plan?.destinationName ?: state.selectedPlace?.name.orEmpty(), color = VM.Text,
+                        style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 CloseButton(actions::onCloseSheet)
             }
@@ -623,8 +728,8 @@ private fun NavBottom(state: UiState, actions: MapActions) {
 // ===================================================================== bits
 
 @Composable
-private fun Endpoint(color: Color, text: String) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 2.dp)) {
+private fun Endpoint(color: Color, text: String, onClick: () -> Unit = {}) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(vertical = 2.dp)) {
         Box(Modifier.size(10.dp).clip(CircleShape).background(color))
         Spacer(Modifier.width(10.dp))
         Text(text, color = VM.Text, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
