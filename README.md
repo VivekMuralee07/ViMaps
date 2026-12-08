@@ -44,6 +44,21 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 2. Copy the APK to your phone, open it, and allow "Install unknown apps" for your file manager.
 3. Allow location access so the app can show where you are and run Drive mode.
 
+## In-app updates
+
+Tap the ViMaps logo in the search bar to open **About & updates**. The app also checks quietly on launch, at most every 12 hours, and shows a banner when a new version is out.
+
+How it works:
+- New versions are published as [GitHub releases](https://github.com/VivekMuralee07/ViMaps/releases) with the APKs attached (`tools/release.sh`).
+- The app downloads the APK built for your phone's CPU, checks its SHA-256 checksum, and hands it to Android's installer.
+- Android only installs an update signed with the same key as the installed app.
+
+**Signing key.** Release builds are signed with `signing/vimaps-release.jks`, configured in `signing/keystore.properties`. Both files are git-ignored and must stay private. Back them up: without them you can't publish updates that install over the app.
+- To use the key on another machine, put both files in `signing/`.
+- Alternatively, set the `VIMAPS_KEYSTORE`, `VIMAPS_KEYSTORE_PASSWORD`, `VIMAPS_KEY_ALIAS` and `VIMAPS_KEY_PASSWORD` environment variables.
+
+**One-time switch:** builds up to 1.0.3 were signed with a temporary debug key. Uninstall that version once and install 1.0.4. From then on, updates install over the app from inside ViMaps.
+
 ## Build
 
 Requirements: JDK 17 or newer and the Android SDK (platform 35).

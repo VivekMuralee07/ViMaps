@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -13,9 +15,28 @@ android {
         applicationId = "com.vimaps.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 5
+        versionName = "1.0.4"
         vectorDrawables { useSupportLibrary = true }
+    }
+
+    // Release signing key: signing/keystore.properties (git-ignored), or VIMAPS_* environment
+    // variables. Every update must be signed with this same key to install over the app.
+    val keyProps = Properties().apply {
+        rootProject.file("signing/keystore.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+    }
+    fun key(name: String, env: String) = keyProps.getProperty(name) ?: System.getenv(env)
+    val releaseStore = key("storeFile", "VIMAPS_KEYSTORE")?.let { rootProject.file(it) }?.takeIf { it.exists() }
+
+    signingConfigs {
+        if (releaseStore != null) {
+            create("release") {
+                storeFile = releaseStore
+                storePassword = key("storePassword", "VIMAPS_KEYSTORE_PASSWORD")
+                keyAlias = key("keyAlias", "VIMAPS_KEY_ALIAS")
+                keyPassword = key("keyPassword", "VIMAPS_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
@@ -23,8 +44,8 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Personal-use build: sign with the debug key so the release APK installs directly.
-            signingConfig = signingConfigs.getByName("debug")
+            // Falls back to the debug key when the release key isn't present (e.g. a fresh clone).
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 
@@ -43,7 +64,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     testOptions { unitTests.isReturnDefaultValues = true }
 }
 
