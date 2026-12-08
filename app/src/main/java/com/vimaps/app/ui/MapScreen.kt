@@ -57,6 +57,25 @@ import androidx.compose.material.icons.filled.Train
 import androidx.compose.material.icons.filled.TripOrigin
 import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material.icons.filled.AltRoute
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.DirectionsSubway
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.Work
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalView
+import com.vimaps.app.data.LabelLanguage
+import com.vimaps.app.data.RoutePreference
+import com.vimaps.app.map.OfflinePhase
+import com.vimaps.app.map.OfflineStatus
+import com.vimaps.app.routing.RoutePlan
+import com.vimaps.app.routing.flyoverCount
+import com.vimaps.app.routing.flyoverMeters
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -111,6 +130,13 @@ fun MapScreen(
     mapContent: @Composable () -> Unit,
     animateSplash: Boolean = true,
 ) {
+    // Keep the screen on while driving.
+    val view = LocalView.current
+    val navigating = state.sheet == Sheet.NAVIGATING
+    DisposableEffect(navigating) {
+        view.keepScreenOn = navigating
+        onDispose { view.keepScreenOn = false }
+    }
     Box(Modifier.fillMaxSize().background(VM.Night)) {
         mapContent()
 
@@ -141,7 +167,7 @@ fun MapScreen(
                     else -> Column {
                         if (state.sheet == Sheet.ROUTE || state.searchTarget == SearchTarget.ORIGIN) RouteFields(state, actions)
                         else SearchBar(state, actions)
-                        AnimatedVisibility(state.searchActive && (state.suggestions.isNotEmpty() || state.query.isNotBlank() || state.searchTarget == SearchTarget.ORIGIN)) {
+                        AnimatedVisibility(state.searchActive) {
                             Suggestions(state, actions)
                         }
                         AnimatedVisibility(
@@ -151,7 +177,7 @@ fun MapScreen(
                         AnimatedVisibility(!state.searchActive && state.sheet == Sheet.NONE) {
                             Column {
                                 ModeSwitcher(state.mode, actions)
-                                QuickChips(actions)
+                                QuickChips(state, actions)
                             }
                         }
                     }
@@ -190,7 +216,7 @@ fun MapScreen(
                     Sheet.NONE -> if (!state.searchActive && !state.showAbout) ExploreDeck(actions) else Spacer(Modifier.height(1.dp))
                     Sheet.PLACE -> state.selectedPlace?.let { PlaceCard(it, state, actions) }
                     Sheet.ROUTE -> RouteSheet(state, actions)
-                    Sheet.NAVIGATING -> NavBottom(state, actions)
+                    Sheet.NAVIGATING -> if (state.arrivedAt != null) ArrivalCard(state.arrivedAt, actions) else NavBottom(state, actions)
                 }
             }
         }
@@ -201,7 +227,7 @@ fun MapScreen(
             enter = slideInVertically { it } + fadeIn(),
             exit = slideOutVertically { it } + fadeOut(),
         ) {
-            Box(Modifier.navigationBarsPadding()) { AboutSheet(state.update, actions) }
+            Box(Modifier.navigationBarsPadding()) { AboutSheet(state, actions) }
         }
 
         state.error?.let { msg ->
@@ -370,7 +396,7 @@ private fun ModeSwitcher(mode: MapMode, actions: MapActions) {
 }
 
 @Composable
-private fun QuickChips(actions: MapActions) {
+private fun QuickChips(state: UiState, actions: MapActions) {
     val picks = listOf(
         "Airport" to "Kempegowda International Airport",
         "Hebbal Flyover" to "Hebbal Flyover",
@@ -383,6 +409,11 @@ private fun QuickChips(actions: MapActions) {
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        item { Chip(Icons.Filled.Home, if (state.saved.home != null) "Home" else "Set Home", VM.Teal) { actions.onGoSaved(true) } }
+        item { Chip(Icons.Filled.Work, if (state.saved.work != null) "Work" else "Set Work", VM.Sky) { actions.onGoSaved(false) } }
+        item {
+            Chip(Icons.Filled.DirectionsSubway, "Metro", Color(0xFFB18CFF), active = state.settings.showMetro, onClick = actions::onToggleMetro)
+        }
         items(picks) { (label, name) ->
             val place = Bengaluru.places.first { it.name == name }
             Glass(shape = RoundedCornerShape(18.dp), elevation = 8.dp) {
@@ -400,9 +431,66 @@ private fun QuickChips(actions: MapActions) {
 }
 
 @Composable
+private fun Chip(icon: ImageVector, label: String, tint: Color, active: Boolean = false, onClick: () -> Unit) {
+    Glass(shape = RoundedCornerShape(18.dp), elevation = 8.dp) {
+        Row(
+            Modifier.clickable(onClick = onClick)
+                .then(if (active) Modifier.background(tint.copy(alpha = 0.22f)) else Modifier)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(label, style = MaterialTheme.typography.labelMedium, color = VM.Text)
+        }
+    }
+}
+
+@Composable
+private fun SuggestionRow(icon: ImageVector, tint: Color, title: String, subtitle: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(36.dp).clip(CircleShape).background(tint.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column {
+            Text(title, color = VM.Text, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = VM.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String, action: String? = null, onAction: () -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, color = VM.TextFaint, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+        if (action != null) Text(action, color = VM.Teal, style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onAction).padding(8.dp))
+    }
+}
+
+@Composable
 private fun Suggestions(state: UiState, actions: MapActions) {
+    val saved = state.saved
+    val showSaved = state.query.isBlank()
     Glass(Modifier.padding(14.dp).fillMaxWidth()) {
         LazyColumn(Modifier.heightIn(max = 440.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
+            if (showSaved) {
+                // Empty box: Home, Work, starred places, recent searches, then popular places.
+                saved.home?.let { h -> item { SuggestionRow(Icons.Filled.Home, VM.Teal, "Home", h.name) { actions.onPlaceChosen(h.copy(name = "Home", area = h.name)) } } }
+                saved.work?.let { w -> item { SuggestionRow(Icons.Filled.Work, VM.Sky, "Work", w.name) { actions.onPlaceChosen(w.copy(name = "Work", area = w.name)) } } }
+                if (saved.favorites.isNotEmpty()) {
+                    item { SectionLabel("SAVED") }
+                    items(saved.favorites) { p -> SuggestionRow(Icons.Filled.Star, VM.Amber, p.name, p.area) { actions.onPlaceChosen(p) } }
+                }
+                if (saved.recents.isNotEmpty()) {
+                    item { SectionLabel("RECENT", "Clear", actions::onClearRecents) }
+                    items(saved.recents) { p -> SuggestionRow(Icons.Filled.History, VM.TextDim, p.name, p.area) { actions.onPlaceChosen(p) } }
+                }
+            }
             if (state.searchTarget == SearchTarget.ORIGIN) item {
                 Row(
                     Modifier.fillMaxWidth().clickable { actions.onUseMyLocation() }.padding(horizontal = 16.dp, vertical = 11.dp),
@@ -417,6 +505,10 @@ private fun Suggestions(state: UiState, actions: MapActions) {
                         Text(if (state.myLocation != null) "Start from where you are (GPS)" else "Waiting for GPS…", color = VM.TextDim, style = MaterialTheme.typography.bodySmall)
                     }
                 }
+            }
+            if (showSaved && state.suggestions.isEmpty()) {
+                item { SectionLabel("POPULAR IN BENGALURU") }
+                items(Bengaluru.search("", 5)) { p -> SuggestionRow(categoryIcon(p.category), categoryColor(p.category), p.name, p.area) { actions.onPlaceChosen(p) } }
             }
             items(state.suggestions) { p ->
                 Row(
@@ -530,6 +622,13 @@ private fun PlaceCard(p: Place, state: UiState, actions: MapActions) {
                 PrimaryButton("Directions", Icons.Filled.Directions, Modifier.weight(1f), onClick = actions::onDirections)
                 SecondaryButton("From here", Icons.Filled.TripOrigin) { actions.onChooseOrigin(p) }
             }
+            Spacer(Modifier.height(10.dp))
+            val fav = state.saved.isFavorite(p)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SmallAction(if (fav) Icons.Filled.Star else Icons.Filled.StarBorder, if (fav) "Saved" else "Save", if (fav) VM.Amber else VM.Text) { actions.onToggleFavorite(p) }
+                SmallAction(Icons.Filled.Home, "Set as Home", VM.Text) { actions.onSetHome(p) }
+                SmallAction(Icons.Filled.Work, "Set as Work", VM.Text) { actions.onSetWork(p) }
+            }
         }
     }
 }
@@ -573,6 +672,10 @@ private fun RouteSheet(state: UiState, actions: MapActions) {
                     modifier = Modifier.padding(bottom = 6.dp))
             }
             Text(plan.summary.substringAfter("\n", ""), color = VM.TextDim, style = MaterialTheme.typography.bodySmall)
+            if (state.plans.size > 1) {
+                Spacer(Modifier.height(10.dp))
+                RouteOptions(state, actions)
+            }
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val up = plan.flyovers.count { it.onRoute }
@@ -613,6 +716,48 @@ private fun RouteSheet(state: UiState, actions: MapActions) {
                 }
             }
         }
+    }
+}
+
+/** Preference chips plus one card per alternative: time, distance, flyovers. */
+@Composable
+private fun RouteOptions(state: UiState, actions: MapActions) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        RoutePreference.entries.forEach { pref ->
+            val on = state.settings.routePreference == pref
+            Box(
+                Modifier.clip(RoundedCornerShape(14.dp))
+                    .background(if (on) VM.Accent else Brush.linearGradient(listOf(VM.GlassLight, VM.GlassLight)))
+                    .clickable { actions.onRoutePreference(pref) }.padding(horizontal = 10.dp, vertical = 6.dp),
+            ) { Text(pref.label, color = if (on) VM.Night else VM.TextDim, style = MaterialTheme.typography.labelSmall) }
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    val fastest = state.plans.minOf { it.route.duration }
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        itemsIndexed(state.plans) { i, p -> RouteOptionCard(p, i == state.planIndex, p.route.duration == fastest) { actions.onSelectAlternative(i) } }
+    }
+}
+
+@Composable
+private fun RouteOptionCard(p: RoutePlan, selected: Boolean, fastest: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        Modifier.width(132.dp).clip(shape)
+            .background(if (selected) Brush.linearGradient(listOf(Color(0x332EE6C5), Color(0x143BA7FF))) else Brush.linearGradient(listOf(Color(0x14FFFFFF), Color(0x08FFFFFF))))
+            .border(if (selected) 1.5.dp else 1.dp, if (selected) VM.Accent else Brush.linearGradient(listOf(Color(0x1FFFFFFF), Color(0x0AFFFFFF))), shape)
+            .clickable(onClick = onClick).padding(10.dp),
+    ) {
+        Text(Geo.formatDuration(p.route.duration), color = VM.Text, style = MaterialTheme.typography.titleSmall)
+        Text(Geo.formatDistance(p.route.distance) + if (fastest) " · fastest" else "", color = VM.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+        Spacer(Modifier.height(4.dp))
+        val n = p.flyoverCount
+        Text(
+            if (n == 0) "No flyovers" else "$n flyover${if (n > 1) "s" else ""} · ${Geo.formatDistance(p.flyoverMeters)}",
+            color = if (n > 0) VM.Amber else VM.TextDim, style = MaterialTheme.typography.labelSmall, maxLines = 1,
+        )
+        val via = p.route.steps.filter { it.distance > 600 }.maxByOrNull { it.distance }?.roadLabel
+        if (via != null) Text("via $via", color = VM.TextFaint, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -734,6 +879,18 @@ private fun NavBottom(state: UiState, actions: MapActions) {
     val plan = state.plan ?: return
     val nav = state.nav ?: return
     val remainingTime = plan.route.duration * (nav.remaining / plan.route.distance.coerceAtLeast(1.0))
+    Column {
+    if (!state.following) {
+        Row(
+            Modifier.padding(start = 14.dp).clip(RoundedCornerShape(22.dp)).background(VM.Accent)
+                .clickable(onClick = actions::onRecenter).padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.Navigation, null, tint = VM.Night, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Re-centre", color = VM.Night, style = MaterialTheme.typography.labelLarge)
+        }
+    }
     Glass(Modifier.padding(12.dp).fillMaxWidth(), brush = VM.SheetBrush, shape = RoundedCornerShape(28.dp)) {
         Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -744,6 +901,26 @@ private fun NavBottom(state: UiState, actions: MapActions) {
                 Modifier.clip(RoundedCornerShape(20.dp)).background(VM.BelowBrush).clickable(onClick = actions::onStopNavigation)
                     .padding(horizontal = 20.dp, vertical = 12.dp),
             ) { Text("Exit", color = VM.Text, style = MaterialTheme.typography.labelLarge) }
+        }
+    }
+    }
+}
+
+@Composable
+private fun ArrivalCard(name: String, actions: MapActions) {
+    Glass(Modifier.padding(12.dp).fillMaxWidth(), brush = VM.SheetBrush, shape = RoundedCornerShape(28.dp)) {
+        Column(Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            val p = pulse(1200)
+            Box(
+                Modifier.size(64.dp).graphicsLayer { scaleX = 1f + 0.06f * p; scaleY = 1f + 0.06f * p }
+                    .clip(CircleShape).background(VM.Accent),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Filled.CheckCircle, null, tint = VM.Night, modifier = Modifier.size(36.dp)) }
+            Spacer(Modifier.height(12.dp))
+            Text("You have arrived", color = VM.TextDim, style = MaterialTheme.typography.labelLarge)
+            Text(name, color = VM.Text, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(16.dp))
+            PrimaryButton("Done", Icons.Filled.CheckCircle, Modifier.fillMaxWidth(), onClick = actions::onArrivalDone)
         }
     }
 }
@@ -770,9 +947,10 @@ private fun UpdateBanner(u: UpdateUi, actions: MapActions) {
 }
 
 @Composable
-private fun AboutSheet(u: UpdateUi, actions: MapActions) {
+private fun AboutSheet(state: UiState, actions: MapActions) {
+    val u = state.update
     Glass(Modifier.padding(12.dp).fillMaxWidth(), brush = VM.SheetBrush, shape = RoundedCornerShape(28.dp)) {
-        Column(Modifier.padding(20.dp)) {
+        Column(Modifier.heightIn(max = 620.dp).verticalScroll(rememberScrollState()).padding(20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).background(VM.Accent), contentAlignment = Alignment.Center) {
                     Icon(Icons.Filled.Place, null, tint = VM.Night, modifier = Modifier.size(26.dp))
@@ -820,12 +998,97 @@ private fun AboutSheet(u: UpdateUi, actions: MapActions) {
                 else -> "Check for updates"
             }
             if (label != null) PrimaryButton(label, Icons.Filled.SystemUpdate, Modifier.fillMaxWidth(), onClick = actions::onUpdateAction)
+
+            Spacer(Modifier.height(20.dp))
+            Text("MAP", color = VM.TextFaint, style = MaterialTheme.typography.labelSmall)
+            SettingRow("Night 3D after sunset", "Switches the map to Night 3D at sunset and back at sunrise", state.settings.autoNight) {
+                actions.onAutoNight(!state.settings.autoNight)
+            }
+            SettingRow("Namma Metro", "Metro lines and stations on the map", state.settings.showMetro, actions::onToggleMetro)
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Map labels", color = VM.Text, style = MaterialTheme.typography.titleSmall)
+                    Text("Kannada uses names mapped in Kannada; others stay as they are", color = VM.TextDim, style = MaterialTheme.typography.bodySmall)
+                }
+                Row(Modifier.clip(RoundedCornerShape(16.dp)).background(VM.GlassLight).padding(3.dp)) {
+                    LabelLanguage.entries.forEach { l ->
+                        val on = state.settings.labels == l
+                        Box(
+                            Modifier.clip(RoundedCornerShape(13.dp)).then(if (on) Modifier.background(VM.Accent) else Modifier)
+                                .clickable { actions.onLabelLanguage(l) }.padding(horizontal = 10.dp, vertical = 6.dp),
+                        ) { Text(l.label, color = if (on) VM.Night else VM.TextDim, style = MaterialTheme.typography.labelMedium) }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            Text("OFFLINE MAP", color = VM.TextFaint, style = MaterialTheme.typography.labelSmall)
+            Spacer(Modifier.height(6.dp))
+            OfflineSection(state.offline, actions)
             Spacer(Modifier.height(14.dp))
             Text(
                 "Free map data © OpenStreetMap contributors · OpenFreeMap · Imagery © Esri, Maxar, Earthstar Geographics · Routing OSRM · Search Photon & Nominatim",
                 color = VM.TextFaint, style = MaterialTheme.typography.bodySmall,
             )
         }
+    }
+}
+
+@Composable
+private fun OfflineSection(o: OfflineStatus, actions: MapActions) {
+    val mb = String.format(java.util.Locale.US, "%.0f MB", o.bytes / 1_048_576.0)
+    val (text, color) = when (o.phase) {
+        OfflinePhase.UNKNOWN -> "Checking…" to VM.TextDim
+        OfflinePhase.NONE -> (o.message ?: "Download Bengaluru's street map (about 60–120 MB) to see the map without internet. Satellite photos, search and directions still need a connection.") to VM.TextDim
+        OfflinePhase.DOWNLOADING -> "Downloading… ${(o.progress * 100).toInt()}% · $mb" + (o.message?.let { "\n$it" } ?: "") to VM.Teal
+        OfflinePhase.READY -> "Bengaluru map saved on this phone ($mb). City 3D and Night 3D work offline." to VM.Teal
+        OfflinePhase.ERROR -> "Offline download failed: ${o.message ?: "unknown error"}" to VM.Rose
+    }
+    Text(text, color = color, style = MaterialTheme.typography.bodyMedium)
+    if (o.phase == OfflinePhase.DOWNLOADING) {
+        Spacer(Modifier.height(8.dp))
+        Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(VM.GlassLight)) {
+            Box(Modifier.fillMaxWidth(o.progress).height(6.dp).clip(CircleShape).background(VM.Accent))
+        }
+    }
+    Spacer(Modifier.height(10.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        when (o.phase) {
+            OfflinePhase.NONE, OfflinePhase.ERROR ->
+                PrimaryButton(if (o.progress > 0f) "Resume download" else "Download Bengaluru", Icons.Filled.CloudDownload, Modifier.weight(1f), onClick = actions::onOfflineDownload)
+            OfflinePhase.DOWNLOADING -> SecondaryButton("Pause", Icons.Filled.Stop, onClick = actions::onOfflinePause)
+            OfflinePhase.READY -> SecondaryButton("Delete", Icons.Filled.Close, onClick = actions::onOfflineDelete)
+            OfflinePhase.UNKNOWN -> Unit
+        }
+        if (o.phase == OfflinePhase.NONE && o.progress > 0f) SecondaryButton("Delete", Icons.Filled.Close, onClick = actions::onOfflineDelete)
+    }
+}
+
+@Composable
+private fun SettingRow(title: String, subtitle: String, on: Boolean, onToggle: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = VM.Text, style = MaterialTheme.typography.titleSmall)
+            Text(subtitle, color = VM.TextDim, style = MaterialTheme.typography.bodySmall)
+        }
+        Spacer(Modifier.width(10.dp))
+        // Small custom switch matching the glass theme.
+        val x by animateFloatAsState(if (on) 1f else 0f, tween(220), label = "sw")
+        Box(Modifier.width(46.dp).height(26.dp).clip(CircleShape).background(if (on) VM.Teal.copy(alpha = 0.55f) else VM.GlassLight).padding(3.dp)) {
+            Box(Modifier.padding(start = (20 * x).dp).size(20.dp).clip(CircleShape).background(if (on) VM.Teal else VM.TextDim))
+        }
+    }
+}
+
+@Composable
+private fun SmallAction(icon: ImageVector, text: String, tint: Color, onClick: () -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(14.dp)).background(VM.GlassLight).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = tint, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(text, color = VM.Text, style = MaterialTheme.typography.labelMedium)
     }
 }
 

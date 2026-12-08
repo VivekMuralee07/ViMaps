@@ -84,7 +84,7 @@ class ScreenshotTest {
     )
     @Test fun splash() = shot("0_splash", "photo_3d", UiState(showSplash = true))
 
-    @Test fun routeWithFlyover() {
+    private fun flyoverPlan(): RoutePlan {
         val res = { n: String -> javaClass.classLoader!!.getResource(n)!!.readText() }
         val route = OsrmClient.parse(res("route_silkboard_ecity.json"))
         val arr = JSONArray(res("bridges_silkboard_ecity.json"))
@@ -97,11 +97,71 @@ class ScreenshotTest {
         val from = Bengaluru.places.first { it.name.startsWith("Central Silk") }
         val to = Bengaluru.places.first { it.name == "Electronic City" }
         val guidance = n.narrate(route, fly, from.name, to.name)
-        val plan = RoutePlan(from.location, from.name, to.location, to.name, route, fly, guidance, n.summary(route, fly))
-        val flyIdx = guidance.indexOfFirst { it.kind == GuidanceKind.FLYOVER_UP }
+        return RoutePlan(from.location, from.name, to.location, to.name, route, fly, guidance, n.summary(route, fly))
+    }
+
+    private val ecity get() = Bengaluru.places.first { it.name == "Electronic City" }
+    private val silk get() = Bengaluru.places.first { it.name.startsWith("Central Silk") }
+
+    @Test fun routeWithFlyover() {
+        val plan = flyoverPlan()
+        val flyIdx = plan.guidance.indexOfFirst { it.kind == GuidanceKind.FLYOVER_UP }
         shot(
             "4_route_flyover", "route_photo_3d",
-            UiState(showSplash = false, sheet = Sheet.ROUTE, plan = plan, selectedPlace = to, origin = from, selectedGuidance = flyIdx),
+            UiState(showSplash = false, sheet = Sheet.ROUTE, plan = plan, selectedPlace = ecity, origin = silk, selectedGuidance = flyIdx),
         )
     }
+
+    @Test fun routeOptions() {
+        val plan = flyoverPlan()
+        // Illustrative second option (service road below the expressway): slower, no flyovers.
+        val alt = plan.copy(route = plan.route.copy(duration = plan.route.duration * 1.35, distance = plan.route.distance * 1.04), flyovers = emptyList())
+        shot(
+            "8_route_options", "route_photo_3d",
+            UiState(showSplash = false, sheet = Sheet.ROUTE, plan = plan, plans = listOf(plan, alt), planIndex = 0, selectedPlace = ecity, origin = silk),
+        )
+    }
+
+    @Test fun savedPlaces() {
+        val p = { n: String -> Bengaluru.places.first { it.name == n } }
+        shot(
+            "9_saved_places", "photo_3d",
+            UiState(
+                showSplash = false, searchActive = true, query = "",
+                saved = com.vimaps.app.data.Saved(
+                    home = p("Jayanagar 4th Block"), work = p("Manyata Tech Park"),
+                    favorites = listOf(p("UB City"), p("Lalbagh Botanical Garden")),
+                    recents = listOf(p("Kempegowda International Airport"), p("Orion Mall"), p("Indiranagar 100 Feet Road")),
+                ),
+            ),
+        )
+    }
+
+    @Test fun navigatingRecenter() {
+        val plan = flyoverPlan()
+        val i = plan.guidance.indexOfFirst { it.kind == GuidanceKind.FLYOVER_UP }
+        shot(
+            "10_navigating", "route_photo_3d",
+            UiState(
+                showSplash = false, sheet = Sheet.NAVIGATING, plan = plan, selectedPlace = ecity, origin = silk, following = false,
+                nav = com.vimaps.app.ui.NavUi(i, 420.0, plan.route.distance - plan.guidance[i].atDistance + 420, false, false),
+            ),
+        )
+    }
+
+    @Test fun arrived() {
+        val plan = flyoverPlan()
+        shot("11_arrived", "route_photo_3d",
+            UiState(showSplash = false, sheet = Sheet.NAVIGATING, plan = plan, selectedPlace = ecity, arrivedAt = "Electronic City"))
+    }
+
+    @Test fun settingsAndOffline() = shot(
+        "12_settings_offline", "night_3d",
+        UiState(
+            showSplash = false, showAbout = true, mode = MapMode.NIGHT_3D,
+            update = com.vimaps.app.ui.UpdateUi(currentVersion = "1.0.5", phase = com.vimaps.app.ui.UpdatePhase.UP_TO_DATE),
+            settings = com.vimaps.app.data.Settings(autoNight = true, showMetro = true),
+            offline = com.vimaps.app.map.OfflineStatus(com.vimaps.app.map.OfflinePhase.DOWNLOADING, 0.37f, 41_000_000),
+        ),
+    )
 }

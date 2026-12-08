@@ -6,7 +6,17 @@ import androidx.lifecycle.viewModelScope
 import com.vimaps.app.data.Bengaluru
 import com.vimaps.app.data.CameraSpec
 import com.vimaps.app.data.LatLon
+import com.vimaps.app.data.LabelLanguage
+import com.vimaps.app.data.MetroRepository
 import com.vimaps.app.data.Place
+import com.vimaps.app.data.RoutePreference
+import com.vimaps.app.data.Saved
+import com.vimaps.app.data.SavedStore
+import com.vimaps.app.map.OfflineMaps
+import com.vimaps.app.nav.NavSession
+import com.vimaps.app.nav.NavigationService
+import com.vimaps.app.routing.RouteChoice
+import com.vimaps.app.util.SunTimes
 import com.vimaps.app.map.MapMode
 import com.vimaps.app.routing.BridgeLine
 import com.vimaps.app.routing.FlyoverDetector
@@ -30,6 +40,7 @@ import com.vimaps.app.ui.UiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,17 +52,15 @@ import kotlinx.coroutines.withContext
 
 /** One-off instructions for the map (camera moves, route drawing...). */
 sealed interface MapCommand {
-    data class SetMode(val mode: MapMode) : MapCommand
     data class FlyTo(val camera: CameraSpec) : MapCommand
     data class PreviewDestination(val p: LatLon?, val fly: Boolean = true) : MapCommand
-    data class ShowRoute(val plan: RoutePlan) : MapCommand
+    data class ShowRoute(val plan: RoutePlan, val alternatives: List<RoutePlan> = emptyList(), val fit: Boolean = true) : MapCommand
     data class FocusGuidance(val item: GuidanceItem) : MapCommand
     data object ClearRoute : MapCommand
     data object StartFlyThrough : MapCommand
     data object StopFlyThrough : MapCommand
     data class Pitch(val pitch: Double) : MapCommand
     data class Follow(val on: Boolean) : MapCommand
-    data class Speak(val text: String) : MapCommand
 }
 
 class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
@@ -75,9 +84,29 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     private var updateInfo: UpdateInfo? = null
     private var downloadedApk: java.io.File? = null
     private val prefs = app.getSharedPreferences("vimaps", android.content.Context.MODE_PRIVATE)
+    private val store = SavedStore(prefs)
+    /** App-level voice: keeps talking while the screen is off during navigation. */
+    private val voice = Voice(app)
+    private val metroRepo = MetroRepository(java.io.File(app.filesDir, "metro.json"))
+    private val offline by lazy { OfflineMaps(app) { st -> _state.update { it.copy(offline = st) } } }
+    private var lastAutoNight: Boolean? = null
+    private var lastFixAt = 0L
 
     init {
-        _state.update { it.copy(update = it.update.copy(currentVersion = BuildConfig.VERSION_NAME)) }
+        _state.update {
+            it.copy(
+                update = it.update.copy(currentVersion = BuildConfig.VERSION_NAME),
+                saved = store.load(), settings = store.loadSettings(),
+            )
+        }
+        // Night 3D after sunset (checked every few minutes), unless switched off in settings.
+        viewModelScope.launch {
+            while (true) { applyAutoNight(); delay(5 * 60_000L) }
+        }
+        loadMetro()
+        // Background navigation: GPS fixes and the notification's Stop button.
+        viewModelScope.launch { NavSession.locations.collect { onLocation(LatLon(it.latitude, it.longitude)) } }
+        viewModelScope.launch { NavSession.stopRequests.collect { if (navigator != null) onStopNavigation() } }
         // Quiet check on launch, at most every 12 hours.
         if (System.currentTimeMillis() - prefs.getLong("lastUpdateCheck", 0) > 12 * 3600_000L) checkUpdates(manual = false)
         viewModelScope.launch {
@@ -91,6 +120,17 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     var bridgesFromTiles: (() -> List<BridgeLine>)? = null
 
     private fun send(c: MapCommand) { _commands.tryEmit(c) }
+
+    private fun speak(text: String) {
+        voice.enabled = _state.value.voiceOn
+        voice.say(text)
+    }
+
+    override fun onCleared() {
+        NavigationService.stop(getApplication())
+        voice.shutdown()
+        super.onCleared()
+    }
 
     override fun onSplashFinished() = _state.update { it.copy(showSplash = false) }
 
@@ -172,6 +212,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     }
 
     override fun onPlaceChosen(place: Place) {
+        if (place.name != "Your location") saveSaved(SavedStore.withRecent(_state.value.saved, place))
         val s = _state.value
         when {
             s.searchTarget == SearchTarget.ORIGIN -> chooseOriginFromSearch(place)
@@ -203,7 +244,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         _state.update {
             it.copy(
                 searchTarget = target, searchActive = true, query = "",
-                suggestions = Bengaluru.search(""), searchStatus = SearchStatus.IDLE,
+                suggestions = emptyList(), searchStatus = SearchStatus.IDLE,
             )
         }
     }
@@ -271,20 +312,30 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         _state.update { it.copy(routing = true, error = null, sheet = Sheet.ROUTE) }
         viewModelScope.launch {
             try {
-                val plan = withContext(Dispatchers.IO) {
-                    val route = osrm.route(originPlace.location, dest.location)
-                    var flyovers = detector.detectWithOverpass(route)
-                    if (flyovers == null) {
-                        val tiles = withContext(Dispatchers.Main) { bridgesFromTiles?.invoke().orEmpty() }
-                        flyovers = detector.detectFromTiles(route, tiles)
-                    }
-                    flyovers = FlyoverDetector.fromStepNames(route, flyovers)
-                    val guidance = narrator.narrate(route, flyovers, originPlace.name, dest.name)
-                    RoutePlan(originPlace.location, originPlace.name, dest.location, dest.name, route, flyovers, guidance,
-                        narrator.summary(route, flyovers))
+                val plans = withContext(Dispatchers.IO) {
+                    val routes = osrm.routes(originPlace.location, dest.location)
+                    // Flyovers for every option in parallel, so each card can show its flyover count.
+                    routes.map { route ->
+                        async {
+                            var flyovers = runCatching { detector.detectWithOverpass(route) }.getOrNull()
+                            if (flyovers == null) {
+                                val t = withContext(Dispatchers.Main) { bridgesFromTiles?.invoke().orEmpty() }
+                                flyovers = detector.detectFromTiles(route, t)
+                            }
+                            flyovers = FlyoverDetector.fromStepNames(route, flyovers)
+                            val guidance = narrator.narrate(route, flyovers, originPlace.name, dest.name)
+                            RoutePlan(originPlace.location, originPlace.name, dest.location, dest.name, route, flyovers, guidance,
+                                narrator.summary(route, flyovers))
+                        }
+                    }.awaitAll()
                 }
-                _state.update { it.copy(routing = false, plan = plan, selectedGuidance = null, origin = s.origin ?: if (originPlace.name == "Your location") null else originPlace) }
-                send(MapCommand.ShowRoute(plan))
+                val pick = RouteChoice.preferred(plans, _state.value.settings.routePreference)
+                val plan = plans[pick]
+                _state.update {
+                    it.copy(routing = false, plans = plans, planIndex = pick, plan = plan, selectedGuidance = null,
+                        origin = s.origin ?: if (originPlace.name == "Your location") null else originPlace)
+                }
+                send(MapCommand.ShowRoute(plan, plans - plan))
             } catch (e: Exception) {
                 _state.update { it.copy(routing = false, error = "Couldn't find a route: ${e.message ?: "network error"}") }
             }
@@ -296,7 +347,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         when (s.sheet) {
             Sheet.ROUTE -> {
                 send(MapCommand.StopFlyThrough); send(MapCommand.ClearRoute)
-                _state.update { it.copy(sheet = Sheet.PLACE, plan = null, flyThroughAt = null, selectedGuidance = null, stepsExpanded = false) }
+                _state.update { it.copy(sheet = Sheet.PLACE, plan = null, plans = emptyList(), planIndex = 0, flyThroughAt = null, selectedGuidance = null, stepsExpanded = false) }
                 s.selectedPlace?.let { send(MapCommand.PreviewDestination(it.location)) }
             }
             Sheet.PLACE -> {
@@ -312,7 +363,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         val item = _state.value.plan?.guidance?.getOrNull(index) ?: return
         _state.update { it.copy(selectedGuidance = index) }
         send(MapCommand.FocusGuidance(item))
-        send(MapCommand.Speak(item.spoken))
+        speak(item.spoken)
     }
 
     override fun onToggleSteps() = _state.update { it.copy(stepsExpanded = !it.stepsExpanded) }
@@ -336,33 +387,76 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
 
     override fun onStartNavigation() {
         val plan = _state.value.plan ?: return
+        val resumed = navigator != null
         navigator = Navigator(plan)
         send(MapCommand.StopFlyThrough)
-        _state.update { it.copy(sheet = Sheet.NAVIGATING, flyThroughAt = null, stepsExpanded = false,
+        // Only the chosen route is drawn while driving.
+        send(MapCommand.ShowRoute(plan, emptyList(), fit = false))
+        _state.update { it.copy(sheet = Sheet.NAVIGATING, flyThroughAt = null, stepsExpanded = false, following = true, arrivedAt = null,
             nav = NavUi(0, plan.guidance.firstOrNull()?.legDistance ?: 0.0, plan.route.distance, false, false)) }
         send(MapCommand.Follow(true))
-        send(MapCommand.Speak("Let's go. ${plan.guidance.first().spoken}"))
+        plan.guidance.firstOrNull()?.let { NavSession.instruction.value = it.title to it.detail }
+        NavigationService.start(getApplication())
+        if (!resumed) speak("Let's go. ${plan.guidance.first().spoken}")
     }
 
     override fun onStopNavigation() {
         navigator = null
+        NavigationService.stop(getApplication())
         send(MapCommand.Follow(false))
-        _state.update { it.copy(sheet = Sheet.ROUTE, nav = null) }
-        _state.value.plan?.let { send(MapCommand.ShowRoute(it)) }
+        _state.update { it.copy(sheet = Sheet.ROUTE, nav = null, following = true) }
+        val s = _state.value
+        s.plan?.let { send(MapCommand.ShowRoute(it, s.plans - it)) }
+    }
+
+    /** The user moved the map by hand: during navigation, stop following until Re-centre. */
+    fun onMapGesture() {
+        if (_state.value.sheet == Sheet.NAVIGATING && _state.value.following) {
+            _state.update { it.copy(following = false) }
+            send(MapCommand.Follow(false))
+        }
     }
 
     fun onLocation(p: LatLon) {
+        // The activity and the navigation service can both report the same fix.
+        val now = System.currentTimeMillis()
+        val prev = _state.value.myLocation
+        if (prev != null && now - lastFixAt < 400 && Geo.distance(prev, p) < 3) return
+        lastFixAt = now
         _state.update { it.copy(myLocation = p) }
         val nav = navigator ?: return
+        val plan = _state.value.plan ?: return
         val pr = nav.update(p)
         val offRoute = pr.offRouteBy > 70
+        if (!offRoute && pr.remaining < 30) return arrive(plan)
         _state.update { it.copy(nav = NavUi(pr.nextIndex, pr.distanceToNext, pr.remaining, pr.onFlyover, offRoute)) }
-        pr.speak?.let { send(MapCommand.Speak(it)) }
+        plan.guidance.getOrNull(pr.nextIndex)?.let { g ->
+            NavSession.instruction.value = "${Geo.formatDistance(pr.distanceToNext)} · ${g.title}" to
+                "${Geo.formatDistance(pr.remaining)} to ${plan.destinationName}. ${g.detail}"
+        }
+        pr.speak?.let { speak(it) }
         if (offRoute && !_state.value.routing) {
-            send(MapCommand.Speak("Recalculating"))
+            speak("Recalculating")
             _state.update { it.copy(origin = null) }
             onDirectionsThenNavigate()
         }
+    }
+
+    private fun arrive(plan: RoutePlan) {
+        navigator = null
+        NavigationService.stop(getApplication())
+        send(MapCommand.Follow(false))
+        speak("You have arrived at ${plan.destinationName}")
+        _state.update { it.copy(nav = null, arrivedAt = plan.destinationName, following = true) }
+    }
+
+    override fun onArrivalDone() {
+        send(MapCommand.ClearRoute)
+        _state.update {
+            it.copy(arrivedAt = null, sheet = Sheet.NONE, plan = null, plans = emptyList(), planIndex = 0,
+                selectedPlace = null, query = "", origin = null, selectedGuidance = null)
+        }
+        onRecenter()
     }
 
     private fun onDirectionsThenNavigate() {
@@ -373,10 +467,116 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         }
     }
 
-    override fun onModeChange(mode: MapMode) {
-        _state.update { it.copy(mode = mode) }
-        send(MapCommand.SetMode(mode))
+    override fun onModeChange(mode: MapMode) = _state.update { it.copy(mode = mode) }
+
+    private fun applyAutoNight() {
+        if (!_state.value.settings.autoNight) return
+        val night = SunTimes.isNight(System.currentTimeMillis(), Bengaluru.home.center.lat, Bengaluru.home.center.lon)
+        // Only switch at sunset/sunrise (or at launch), so a mode picked by hand is respected.
+        if (night == lastAutoNight) return
+        lastAutoNight = night
+        _state.update {
+            it.copy(mode = when {
+                night -> MapMode.NIGHT_3D
+                it.mode == MapMode.NIGHT_3D -> MapMode.PHOTO_3D
+                else -> it.mode
+            })
+        }
     }
+
+    // ------------------------------------------------------- route options
+
+    override fun onSelectAlternative(index: Int) {
+        val s = _state.value
+        val plan = s.plans.getOrNull(index) ?: return
+        if (index == s.planIndex || s.sheet != Sheet.ROUTE) return
+        send(MapCommand.StopFlyThrough)
+        _state.update { it.copy(plan = plan, planIndex = index, selectedGuidance = null, flyThroughAt = null) }
+        send(MapCommand.ShowRoute(plan, s.plans - plan, fit = false))
+    }
+
+    override fun onRoutePreference(pref: RoutePreference) {
+        updateSettings { it.copy(routePreference = pref) }
+        val s = _state.value
+        if (s.plans.size > 1 && s.sheet == Sheet.ROUTE) onSelectAlternative(RouteChoice.preferred(s.plans, pref))
+    }
+
+    // -------------------------------------------------------- saved places
+
+    private fun saveSaved(s: Saved) {
+        store.save(s)
+        _state.update { it.copy(saved = s) }
+    }
+
+    override fun onToggleFavorite(place: Place) {
+        val was = _state.value.saved.isFavorite(place)
+        saveSaved(SavedStore.toggleFavorite(_state.value.saved, place))
+        toast(if (was) "Removed from saved places" else "Saved ${place.name}")
+    }
+
+    override fun onSetHome(place: Place) {
+        saveSaved(_state.value.saved.copy(home = place.copy(category = Place.Category.CUSTOM)))
+        toast("Home set to ${place.name}")
+    }
+
+    override fun onSetWork(place: Place) {
+        saveSaved(_state.value.saved.copy(work = place.copy(category = Place.Category.CUSTOM)))
+        toast("Work set to ${place.name}")
+    }
+
+    override fun onGoSaved(home: Boolean) {
+        val p = if (home) _state.value.saved.home else _state.value.saved.work
+        if (p == null) {
+            toast("Open a place and tap “Set as ${if (home) "Home" else "Work"}”")
+            onEditField(SearchTarget.DESTINATION)
+            return
+        }
+        selectPlace(p.copy(name = if (home) "Home" else "Work", area = p.name), fly = true)
+        onDirections()
+    }
+
+    override fun onClearRecents() = saveSaved(_state.value.saved.copy(recents = emptyList()))
+
+    private fun toast(m: String) = _state.update { it.copy(error = m) }
+
+    // ------------------------------------------------------------ settings
+
+    private fun updateSettings(f: (com.vimaps.app.data.Settings) -> com.vimaps.app.data.Settings) {
+        val n = f(_state.value.settings)
+        store.saveSettings(n)
+        _state.update { it.copy(settings = n) }
+    }
+
+    override fun onToggleMetro() {
+        updateSettings { it.copy(showMetro = !it.showMetro) }
+        if (_state.value.settings.showMetro && _state.value.metro == null) loadMetro()
+    }
+
+    override fun onLabelLanguage(language: LabelLanguage) = updateSettings { it.copy(labels = language) }
+
+    override fun onAutoNight(on: Boolean) {
+        updateSettings { it.copy(autoNight = on) }
+        lastAutoNight = null
+        if (on) applyAutoNight()
+    }
+
+    private fun loadMetro() {
+        viewModelScope.launch {
+            val cached = withContext(Dispatchers.IO) { metroRepo.cached() }
+            if (cached != null) _state.update { it.copy(metro = cached) }
+            if (cached == null || metroRepo.isStale()) {
+                withContext(Dispatchers.IO) { runCatching { metroRepo.fetch() } }.onSuccess { net ->
+                    if (!net.isEmpty) _state.update { it.copy(metro = net) }
+                }
+            }
+        }
+    }
+
+    // --------------------------------------------------------- offline map
+
+    override fun onOfflineDownload() = offline.download()
+    override fun onOfflinePause() = offline.pause()
+    override fun onOfflineDelete() = offline.delete()
 
     override fun onToggleTilt() {
         val t = !_state.value.tilted
@@ -385,6 +585,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     }
 
     override fun onRecenter() {
+        if (_state.value.sheet == Sheet.NAVIGATING) {
+            _state.update { it.copy(following = true) }
+            send(MapCommand.Follow(true))
+            return
+        }
         val me = _state.value.myLocation
         send(MapCommand.FlyTo(if (me != null && Bengaluru.contains(me)) CameraSpec(me, 16.6, 60.0, 0.0) else Bengaluru.home))
     }
@@ -393,7 +598,10 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
 
     // ------------------------------------------------------------- updates
 
-    override fun onOpenAbout() = _state.update { it.copy(showAbout = true, searchActive = false) }
+    override fun onOpenAbout() {
+        _state.update { it.copy(showAbout = true, searchActive = false) }
+        if (_state.value.offline.phase != com.vimaps.app.map.OfflinePhase.DOWNLOADING) offline.refresh()
+    }
 
     override fun onCloseAbout() = _state.update { it.copy(showAbout = false) }
 

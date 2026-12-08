@@ -7,6 +7,10 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 |---|---|---|---|---|---|
 | ![](docs/screenshots/0_splash.png) | ![](docs/screenshots/1_opening_photo_3d.png) | ![](docs/screenshots/2_opening_city_3d.png) | ![](docs/screenshots/3_opening_night_3d.png) | ![](docs/screenshots/4_route_flyover.png) | ![](docs/screenshots/5_tapped_place.png) |
 
+| Route options | Saved places | Driving (Re-centre) | Arrived | Settings & offline map |
+|---|---|---|---|---|
+| ![](docs/screenshots/8_route_options.png) | ![](docs/screenshots/9_saved_places.png) | ![](docs/screenshots/10_navigating.png) | ![](docs/screenshots/11_arrived.png) | ![](docs/screenshots/12_settings_offline.png) |
+
 ## Features
 
 **3D city view, starting with Bengaluru**
@@ -37,6 +41,26 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 - Tapping a step flies the camera to it and pulses a ring around the spot.
 - **3D preview** flies a low chase camera along the whole route, lifting the camera higher on flyovers.
 - **Drive mode** follows your GPS position, speaks directions in Indian English using the phone's built-in voice (works offline), and reroutes when you leave the route.
+- The 3D preview camera eases in and out, looks ahead into turns and rises smoothly onto flyovers. Famous landmarks have gold star markers.
+
+**Navigation (new in 1.0.5)**
+- Keeps going with the screen off or another app open: a notification shows the next instruction and has a Stop button. Voice keeps talking.
+- The screen stays on while you drive. Moving the map by hand shows a **Re-centre** button.
+- An arrival card appears when you reach the destination.
+
+**Route options (new in 1.0.5)**
+- Up to three routes, each showing time, distance, flyover count and the main road it uses. Tap a card, or tap a grey line on the map, to pick it.
+- Preference: **Fastest**, **More flyovers** or **Fewer flyovers**. The router cannot be told to avoid flyovers, so "Fewer flyovers" picks the option with the least flyover distance among routes at most 25% slower than the fastest.
+
+**Saved places (new in 1.0.5)**
+- Save any place with the star, or set it as Home or Work. Home and Work chips sit on the main screen.
+- An empty search box shows Home, Work, saved places and your last 8 searches.
+
+**Bengaluru extras (new in 1.0.5)**
+- Namma Metro lines in their own colours, with stations, from OpenStreetMap. Turn it on or off with the Metro chip. The data is cached for 30 days, so it also shows offline.
+- Kannada map labels (About → Map labels). They use OpenStreetMap's Kannada names where mappers added them, drawn with the bundled Noto Sans Kannada font. If the phone can't load the font, the app switches back to English.
+- Night 3D switches on automatically at sunset and off at sunrise; turn this off in About.
+- Offline map: About → Offline map downloads Bengaluru's street map (zoom 10–14, roughly 60–120 MB) so City 3D and Night 3D work without internet. Satellite photos, search and directions still need a connection.
 
 ## Install
 
@@ -105,6 +129,11 @@ The MapLibre native GL map can't render inside the JVM screenshot tool. So the s
 | Directions text | ViMaps | `routing/RouteNarrator.kt` |
 | Search | [Photon](https://photon.komoot.io) while typing; [Nominatim](https://nominatim.openstreetmap.org) on the Search key or when Photon is unreachable; plus a built-in landmark list. All limited to Bengaluru | `routing/Geocoder.kt`, `data/Bengaluru.kt` |
 | Voice | Android text-to-speech | `LocationTracker.kt` |
+| Background navigation | Android foreground service | `nav/NavigationService.kt` |
+| Metro lines | Overpass API (OpenStreetMap) | `data/Metro.kt` |
+| Offline map | MapLibre OfflineManager | `map/OfflineMaps.kt` |
+| Saved places & settings | On the phone (SharedPreferences) | `data/SavedPlaces.kt` |
+| Sunset time | Calculated on the phone | `util/SunTimes.kt` |
 
 ### Flyover detection
 

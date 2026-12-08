@@ -10,10 +10,10 @@ import java.io.File
 /** Downloads the free OpenFreeMap base style once and keeps a copy for offline starts. */
 class StyleRepository(private val context: Context) {
     private val cache = File(context.filesDir, "base-style.json")
-    private val built = HashMap<MapMode, String>()
+    private val built = HashMap<Pair<MapMode, Boolean>, String>()
 
-    suspend fun style(mode: MapMode): String = withContext(Dispatchers.IO) {
-        built[mode]?.let { return@withContext it }
+    suspend fun style(mode: MapMode, kannada: Boolean = false): String = withContext(Dispatchers.IO) {
+        built[mode to kannada]?.let { return@withContext it }
         val base = try {
             OsrmClient.defaultHttp.newCall(
                 Request.Builder().url(StyleFactory.BASE_STYLE_URL).header("User-Agent", OsrmClient.USER_AGENT).build(),
@@ -21,6 +21,6 @@ class StyleRepository(private val context: Context) {
                 ?.also { cache.writeText(it) }
         } catch (e: Exception) { null } ?: cache.takeIf { it.exists() }?.readText()
             ?: throw IllegalStateException("Map style unavailable: check your internet connection")
-        StyleFactory.build(base, mode).also { built[mode] = it }
+        StyleFactory.build(base, mode, kannada).also { built[mode to kannada] = it }
     }
 }

@@ -1,7 +1,13 @@
 package com.vimaps.app.ui
 
 import com.vimaps.app.data.LatLon
+import com.vimaps.app.data.LabelLanguage
+import com.vimaps.app.data.MetroNetwork
 import com.vimaps.app.data.Place
+import com.vimaps.app.data.RoutePreference
+import com.vimaps.app.data.Saved
+import com.vimaps.app.data.Settings
+import com.vimaps.app.map.OfflineStatus
 import com.vimaps.app.map.MapMode
 import com.vimaps.app.routing.GuidanceItem
 import com.vimaps.app.routing.RoutePlan
@@ -61,6 +67,17 @@ data class UiState(
     val greeting: String = "Namaskara, Bengaluru",
     val showAbout: Boolean = false,
     val update: UpdateUi = UpdateUi(),
+    /** All route options for the current trip (best first); [plan] is plans[planIndex]. */
+    val plans: List<RoutePlan> = emptyList(),
+    val planIndex: Int = 0,
+    val saved: Saved = Saved(),
+    val settings: Settings = Settings(),
+    val offline: OfflineStatus = OfflineStatus(),
+    val metro: MetroNetwork? = null,
+    /** False once the user pans the map while navigating: shows the Re-centre button. */
+    val following: Boolean = true,
+    /** Destination name once the trip is finished: shows the arrival card. */
+    val arrivedAt: String? = null,
 ) {
     /** What the From field shows: the chosen start, your GPS position, or the fallback start. */
     val originLabel: String
@@ -108,4 +125,28 @@ interface MapActions {
     /** Main update button: download, grant install permission, or install, depending on phase. */
     fun onUpdateAction() {}
     fun onDismissUpdateBanner() {}
+
+    // Route options
+    fun onSelectAlternative(index: Int) {}
+    fun onRoutePreference(pref: RoutePreference) {}
+
+    // Saved places
+    fun onToggleFavorite(place: Place) {}
+    fun onSetHome(place: Place) {}
+    fun onSetWork(place: Place) {}
+    /** Home / Work chip: go there, or explain how to set it. */
+    fun onGoSaved(home: Boolean) {}
+    fun onClearRecents() {}
+
+    // Settings
+    fun onToggleMetro() {}
+    fun onLabelLanguage(language: LabelLanguage) {}
+    fun onAutoNight(on: Boolean) {}
+
+    // Offline map
+    fun onOfflineDownload() {}
+    fun onOfflinePause() {}
+    fun onOfflineDelete() {}
+
+    fun onArrivalDone() {}
 }

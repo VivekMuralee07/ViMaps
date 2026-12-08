@@ -88,3 +88,26 @@ data class RoutePlan(
     val guidance: List<GuidanceItem>,
     val summary: String,
 )
+
+/** Metres of the route that run on top of flyovers. */
+val RoutePlan.flyoverMeters: Double get() = flyovers.filter { it.onRoute }.sumOf { it.length }
+val RoutePlan.flyoverCount: Int get() = flyovers.count { it.onRoute }
+
+/** Picks which alternative to show first for a preference. */
+object RouteChoice {
+    fun preferred(plans: List<RoutePlan>, pref: com.vimaps.app.data.RoutePreference): Int {
+        if (plans.isEmpty()) return 0
+        val fastest = plans.minOf { it.route.duration }
+        val idx = when (pref) {
+            com.vimaps.app.data.RoutePreference.FASTEST -> plans.indices.minByOrNull { plans[it].route.duration }
+            // Only consider alternatives that cost at most 25% extra time, so a preference never picks a silly detour.
+            com.vimaps.app.data.RoutePreference.MORE_FLYOVERS -> plans.indices
+                .filter { plans[it].route.duration <= fastest * 1.25 }
+                .maxWithOrNull(compareBy<Int> { plans[it].flyoverMeters }.thenByDescending { plans[it].route.duration })
+            com.vimaps.app.data.RoutePreference.FEWER_FLYOVERS -> plans.indices
+                .filter { plans[it].route.duration <= fastest * 1.25 }
+                .minWithOrNull(compareBy<Int> { plans[it].flyoverMeters }.thenBy { plans[it].route.duration })
+        }
+        return idx ?: 0
+    }
+}
