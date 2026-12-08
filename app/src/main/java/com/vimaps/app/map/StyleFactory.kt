@@ -253,6 +253,28 @@ object StyleFactory {
         paint.put("text-halo-blur", 0.5)
     }
 
+    /**
+     * Light from the real sun position: [azimuth] degrees clockwise from north, [altitude]
+     * degrees above the horizon. Warm and low at sunrise/sunset, neutral at noon. Night mode
+     * keeps its cool moonlight.
+     */
+    fun sunLight(mode: MapMode, azimuth: Double, altitude: Double): JSONObject {
+        if (mode == MapMode.NIGHT_3D || altitude < -2) return light(MapMode.NIGHT_3D).put("anchor", "map")
+        val alt = altitude.coerceIn(5.0, 85.0)
+        val polar = (90 - alt).coerceIn(10.0, 80.0)
+        val warm = ((25 - alt) / 20).coerceIn(0.0, 1.0)
+        val color = mix("#FFFFFF", "#FFB46B", warm)
+        val intensity = if (mode == MapMode.PHOTO_3D) 0.28 + 0.12 * (1 - warm) else 0.34 + 0.10 * (1 - warm)
+        return JSONObject().put("anchor", "map").put("color", color).put("intensity", intensity)
+            .put("position", JSONArray().put(1.25).put(azimuth).put(polar))
+    }
+
+    private fun mix(a: String, b: String, t: Double): String {
+        fun ch(h: String, i: Int) = Integer.parseInt(h.substring(1 + i * 2, 3 + i * 2), 16)
+        val c = (0..2).map { (ch(a, it) * (1 - t) + ch(b, it) * t).toInt().coerceIn(0, 255) }
+        return String.format("#%02X%02X%02X", c[0], c[1], c[2])
+    }
+
     private fun light(mode: MapMode): JSONObject = when (mode) {
         MapMode.PHOTO_3D -> JSONObject().put("anchor", "viewport").put("color", "#FFF4E0").put("intensity", 0.30)
             .put("position", JSONArray().put(1.25).put(200).put(40))

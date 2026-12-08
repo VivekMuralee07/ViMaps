@@ -138,13 +138,20 @@ class ScreenshotTest {
     }
 
     @Test fun navigatingRecenter() {
-        val plan = flyoverPlan()
-        val i = plan.guidance.indexOfFirst { it.kind == GuidanceKind.FLYOVER_UP }
+        val base = flyoverPlan()
+        val i = base.guidance.indexOfFirst { it.kind == GuidanceKind.FLYOVER_UP }
+        val lanes = listOf(
+            com.vimaps.app.routing.Lane(listOf("left"), false), com.vimaps.app.routing.Lane(listOf("straight"), true),
+            com.vimaps.app.routing.Lane(listOf("straight"), true), com.vimaps.app.routing.Lane(listOf("right"), false),
+        )
+        val plan = base.copy(guidance = base.guidance.mapIndexed { k, g -> if (k == i) g.copy(lanes = lanes) else g })
         shot(
             "10_navigating", "route_photo_3d",
             UiState(
                 showSplash = false, sheet = Sheet.NAVIGATING, plan = plan, selectedPlace = ecity, origin = silk, following = false,
-                nav = com.vimaps.app.ui.NavUi(i, 420.0, plan.route.distance - plan.guidance[i].atDistance + 420, false, false),
+                nav = com.vimaps.app.ui.NavUi(i, 420.0, plan.route.distance - plan.guidance[i].atDistance + 420, false, false,
+                    speedLimit = 60, speedKmh = 64, cameraIn = 650.0,
+                    poisAhead = listOf(com.vimaps.app.routing.PoiKind.FUEL to 1800.0, com.vimaps.app.routing.PoiKind.TOILET to 4200.0)),
             ),
         )
     }
@@ -185,4 +192,27 @@ class ScreenshotTest {
             offline = com.vimaps.app.map.OfflineStatus(com.vimaps.app.map.OfflinePhase.DOWNLOADING, 0.37f, 41_000_000),
         ),
     )
+
+    @Test fun metroNavigating() {
+        val from = Bengaluru.places.first { it.name == "Vidhana Soudha" }
+        val to = Bengaluru.places.first { it.name == "Lalbagh Botanical Garden" }
+        val trip = com.vimaps.app.routing.MetroRouter(TestMetro.network).plan(from.location, from.name, to.location, to.name)!!
+        val leg = trip.legs.indexOfFirst { it.kind == com.vimaps.app.routing.TripLegKind.RIDE }
+        shot(
+            "15_metro_navigating", "city_3d",
+            UiState(showSplash = false, mode = MapMode.CITY_3D, sheet = Sheet.NAVIGATING, selectedPlace = to, origin = from,
+                travelMode = com.vimaps.app.routing.TravelMode.METRO, trip = trip,
+                metroNav = com.vimaps.app.ui.MetroNavUi(leg, trip.legs[leg].stopNames.lastOrNull(), 1, 900.0, 9.0, false)),
+        )
+    }
+
+    @Test fun tripHistory() {
+        val now = System.currentTimeMillis()
+        val h = listOf(
+            com.vimaps.app.data.TripRecord("Silk Board", "Electronic City", now - 3_600_000, 1500, 11200.0, 68, true),
+            com.vimaps.app.data.TripRecord("Home", "MG Road", now - 86_400_000, 2100, 9800.0, 52, true),
+            com.vimaps.app.data.TripRecord("Koramangala", "Indiranagar", now - 3 * 86_400_000, 1200, 6400.0, 47, false),
+        )
+        shot("16_trip_history", "city_3d", UiState(showSplash = false, showAbout = true, mode = MapMode.CITY_3D, history = h))
+    }
 }

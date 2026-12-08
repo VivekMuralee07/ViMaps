@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit
 class OsrmClient(
     private val http: OkHttpClient = defaultHttp,
     private val baseUrl: String = "https://router.project-osrm.org",
+    private val profile: String = "driving",
 ) {
     fun route(from: LatLon, to: LatLon): Route = routes(from, to, alternatives = false).first()
 
@@ -23,8 +24,8 @@ class OsrmClient(
     fun routes(from: LatLon, to: LatLon, alternatives: Boolean = true): List<Route> {
         val url = String.format(
             Locale.US,
-            "%s/route/v1/driving/%.6f,%.6f;%.6f,%.6f?steps=true&overview=full&geometries=geojson&annotations=nodes&alternatives=%s",
-            baseUrl, from.lon, from.lat, to.lon, to.lat, if (alternatives) "3" else "false",
+            "%s/route/v1/%s/%.6f,%.6f;%.6f,%.6f?steps=true&overview=full&geometries=geojson&annotations=nodes&alternatives=%s",
+            baseUrl, profile, from.lon, from.lat, to.lon, to.lat, if (alternatives) "3" else "false",
         )
         val body = http.newCall(Request.Builder().url(url).header("User-Agent", USER_AGENT).build())
             .execute().use { resp ->

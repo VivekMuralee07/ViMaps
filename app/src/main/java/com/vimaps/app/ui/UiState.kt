@@ -40,6 +40,24 @@ data class NavUi(
     val remaining: Double,
     val onFlyover: Boolean,
     val offRoute: Boolean,
+    /** Posted limit here (km/h), when OpenStreetMap has one. */
+    val speedLimit: Int? = null,
+    /** Your speed from GPS (km/h). */
+    val speedKmh: Int? = null,
+    /** Metres to the next speed camera, when one is near. */
+    val cameraIn: Double? = null,
+    /** Next petrol pump / EV charger / toilet ahead, metres. */
+    val poisAhead: List<Pair<com.vimaps.app.routing.PoiKind, Double>> = emptyList(),
+)
+
+/** Progress while following a metro/bus trip. */
+data class MetroNavUi(
+    val legIndex: Int,
+    val nextStop: String?,
+    val stopsLeft: Int,
+    val metersLeftInLeg: Double,
+    val minutesLeft: Double,
+    val offTrip: Boolean,
 )
 
 /** Pure UI state: no Android/map types, so screens can be rendered in screenshot tests. */
@@ -84,6 +102,15 @@ data class UiState(
     /** Why there's no metro trip (data still loading, unreachable...). */
     val tripMessage: String? = null,
     val selectedLeg: Int? = null,
+    val extras: com.vimaps.app.routing.RouteExtras? = null,
+    val metroNav: MetroNavUi? = null,
+    val history: List<com.vimaps.app.data.TripRecord> = emptyList(),
+    /** Bus routes are being downloaded for Metro directions. */
+    val busesLoading: Boolean = false,
+    /** Sun azimuth and altitude (degrees), for daylight shading. */
+    val sun: Pair<Double, Double>? = null,
+    /** Landmark buildings drawn in sandstone. */
+    val landmarks: List<com.vimaps.app.data.LandmarkShape> = emptyList(),
 ) {
     /** What the From field shows: the chosen start, your GPS position, or the fallback start. */
     val originLabel: String
@@ -159,4 +186,6 @@ interface MapActions {
     // Metro directions
     fun onTravelMode(mode: com.vimaps.app.routing.TravelMode) {}
     fun onTripLegTap(index: Int) {}
+    fun onToggleBuses() {}
+    fun onClearHistory() {}
 }

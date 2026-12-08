@@ -7,9 +7,9 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 |---|---|---|---|---|---|
 | ![](docs/screenshots/0_splash.png) | ![](docs/screenshots/1_opening_photo_3d.png) | ![](docs/screenshots/2_opening_city_3d.png) | ![](docs/screenshots/3_opening_night_3d.png) | ![](docs/screenshots/4_route_flyover.png) | ![](docs/screenshots/5_tapped_place.png) |
 
-| Route options | Metro directions | Full-screen 3D preview | Saved places | Driving (Re-centre) | Arrived | Settings & offline map |
-|---|---|---|---|---|---|---|
-| ![](docs/screenshots/8_route_options.png) | ![](docs/screenshots/13_metro_directions.png) | ![](docs/screenshots/14_3d_preview_full_screen.png) | ![](docs/screenshots/9_saved_places.png) | ![](docs/screenshots/10_navigating.png) | ![](docs/screenshots/11_arrived.png) | ![](docs/screenshots/12_settings_offline.png) |
+| Route options | Metro directions | Metro navigation | Full-screen 3D preview | Saved places | Driving: lanes, speed, camera | Arrived | Settings & offline map | Trip history |
+|---|---|---|---|---|---|---|---|---|
+| ![](docs/screenshots/8_route_options.png) | ![](docs/screenshots/13_metro_directions.png) | ![](docs/screenshots/15_metro_navigating.png) | ![](docs/screenshots/14_3d_preview_full_screen.png) | ![](docs/screenshots/9_saved_places.png) | ![](docs/screenshots/10_navigating.png) | ![](docs/screenshots/11_arrived.png) | ![](docs/screenshots/12_settings_offline.png) | ![](docs/screenshots/16_trip_history.png) |
 
 ## Features
 
@@ -57,6 +57,18 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 - If no station is within about 1.5 km, it suggests an auto or cab for that part instead. For short trips it says walking is quicker.
 - Each step can be tapped to show it on the map. Rides are drawn in the line's colour, walks as dotted lines.
 - Times are estimates from typical metro speeds and waits; there is no live timetable. The station order comes from OpenStreetMap, downloaded once and cached.
+
+**New in 1.0.7**
+- **Metro times and fares.** Shows the arrival time and an approximate fare (token and smart-card prices, from the BMRCL distance slabs). Warns when the metro isn't running (about 5 am–11 pm; Sundays from 7 am) or when you'd reach the station close to the last train. Waits are based on typical frequency for the time of day: Purple and Green every 4–10 minutes, newer lines every 10–15.
+- **Metro and bus navigation.** Tap **Start** on a metro trip and ViMaps follows you along it: "Take the Purple Line towards …, get off at …", "Next station: …", "Get off at the next station". This also works in the background.
+- **BMTC buses.** With the **Buses** chip on, trips can include bus rides where they're faster, for example bus to the metro, or bus only. Bus routes come from OpenStreetMap, so coverage is incomplete and there are no timetables (an average 8-minute wait is assumed).
+- **Real walking routes.** Walks to and from stations follow footpaths and roads (using the OpenStreetMap foot router), not a straight line. Auto legs use the car router.
+- **Speed limit and speed cameras.** While driving, a speed sign shows the posted limit where OpenStreetMap has one, along with your GPS speed (red when you're over the limit). Speed cameras get a banner, plus a voice alert about 400 m before.
+- **Junction picture.** Within 800 m of a junction that has lane data, the lane strip becomes a large picture of the road with your lanes highlighted.
+- **Along the route.** Petrol pumps, EV chargers and public toilets within about 150 m of the route are marked on the map. While driving, the distance to the next one is shown.
+- **Trip history.** About → Trip history lists your recent drives (time, distance, top speed), with 30-day totals. It's stored only on the phone and can be cleared.
+- **Sun-driven light.** In the 3D modes, buildings are lit from the sun's actual position for Bengaluru, warmer near sunrise and sunset. MapLibre can't cast shadows, so this is shading only.
+- **Landmark buildings.** Vidhana Soudha, Vikasa Soudha, Attara Kacheri, Bangalore Palace, the High Court and other landmarks are drawn from their real OpenStreetMap outlines in sandstone. Vidhana Soudha gets a stepped dome on top. These are approximations: MapLibre has no 3D-model layer.
 
 **Saved places (new in 1.0.5)**
 - Save any place with the star, or set it as Home or Work. Home and Work chips sit on the main screen.
@@ -140,7 +152,14 @@ The MapLibre native GL map can't render inside the JVM screenshot tool. So the s
 | Metro directions | Calculated on the phone | `routing/MetroRouter.kt` |
 | Offline map | MapLibre OfflineManager | `map/OfflineMaps.kt` |
 | Saved places & settings | On the phone (SharedPreferences) | `data/SavedPlaces.kt` |
-| Sunset time | Calculated on the phone | `util/SunTimes.kt` |
+| Sunset time, sun position | Calculated on the phone | `util/SunTimes.kt` |
+| Metro times, frequency, fares | Built-in approximate tables | `routing/MetroInfo.kt` |
+| Metro/bus navigation | On the phone | `routing/MetroNavigator.kt` |
+| Bus routes | Overpass API (OpenStreetMap) | `data/Bus.kt` |
+| Walking routes | [FOSSGIS OSRM foot](https://routing.openstreetmap.de) | `routing/TripRefiner.kt` |
+| Speed limits, cameras, fuel/EV/toilets | Overpass API (OpenStreetMap) | `routing/RouteExtras.kt` |
+| Landmark shapes | Overpass API (OpenStreetMap) | `data/Landmarks.kt` |
+| Trip history | On the phone (SharedPreferences) | `data/SavedPlaces.kt` |
 
 ### Flyover detection
 
@@ -153,5 +172,7 @@ Bridges shorter than 140 m are ignored, because they are usually small bridges o
 ## Limitations
 
 - **3D style:** "Photorealistic" here means real aerial photos combined with 3D building shapes from OpenStreetMap. It is not Google-Earth-style 3D models of every building. True 3D meshes (Google Photorealistic 3D Tiles) need a billed Google Cloud key, and MapLibre Native can't display them.
+- **Metro and bus data:** first and last trains, frequencies and fares are typical values, not a live timetable. Check BMRCL for exact fares. Bus routes depend on what OpenStreetMap mappers have added.
+- **Speed limits and cameras:** only where they're tagged in OpenStreetMap. Many Bengaluru roads have no limit tag, so the sign shows just your speed.
 - **Building heights:** these come from OpenStreetMap. Buildings without a height tag appear as low boxes.
 - **Fair use and attribution:** the public OSRM, Overpass and Photon servers are shared community services with fair-use limits. They are fine for personal use but not for heavy traffic. The imagery is © Esri, Maxar and Earthstar Geographics, and the map data is © OpenStreetMap contributors. The app shows this attribution on the map.

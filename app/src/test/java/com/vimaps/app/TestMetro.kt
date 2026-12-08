@@ -53,5 +53,19 @@ object TestMetro {
         "Hosa Road" to (12.8730 to 77.6510),
         "Electronic City" to (12.8456 to 77.6606),
     )
+    /** A made-up bus route from Manyata Tech Park towards the city centre (tests only). */
+    val bus = MetroLine(
+        "Bus 290T", "#2F80ED", emptyList(),
+        listOf(
+            "Manyata Tech Park" to (13.0452 to 77.6198),
+            "Nagawara" to (13.0405 to 77.6180),
+            "Hebbal Ring Road" to (13.0300 to 77.6100),
+            "Cantonment" to (12.9930 to 77.6010),
+            "Queens Road" to (12.9850 to 77.6000),
+            "Cubbon Road" to (12.9790 to 77.6040),
+        ).map { MetroStation(it.first, LatLon(it.second.first, it.second.second)) },
+        com.vimaps.app.data.TransitMode.BUS, "290T",
+    )
+
     val network = MetroNetwork(listOf(purple, green, yellow), (purple.stops + green.stops + yellow.stops).distinctBy { it.name })
 }

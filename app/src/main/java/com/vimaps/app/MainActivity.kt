@@ -78,7 +78,7 @@ private fun MapHost(vm: MapViewModel, state: com.vimaps.app.ui.UiState) {
         if (granted.values.any { it }) {
             controller?.enableLocationPuck()
             tracker.start { loc ->
-                vm.onLocation(LatLon(loc.latitude, loc.longitude))
+                vm.onLocation(LatLon(loc.latitude, loc.longitude), if (loc.hasSpeed()) loc.speed * 3.6 else null)
                 controller?.updateUserLocation(loc, following)
             }
         }
@@ -143,6 +143,17 @@ private fun MapHost(vm: MapViewModel, state: com.vimaps.app.ui.UiState) {
         }
     }
 
+    // Light from the real sun position.
+    LaunchedEffect(controller, state.sun, state.mode, styleLoaded) {
+        val c = controller ?: return@LaunchedEffect
+        state.sun?.let { (az, alt) -> c.applySun(az, alt, state.mode) }
+    }
+
+    // Landmark buildings with Vidhana Soudha's dome.
+    LaunchedEffect(controller, state.landmarks, styleLoaded) {
+        if (state.landmarks.isNotEmpty()) controller?.showLandmarks(state.landmarks)
+    }
+
     // Namma Metro overlay.
     LaunchedEffect(controller, state.metro, state.settings.showMetro, styleLoaded) {
         controller?.showMetro(state.metro, state.settings.showMetro)
@@ -167,6 +178,7 @@ private fun MapHost(vm: MapViewModel, state: com.vimaps.app.ui.UiState) {
                 is MapCommand.FocusGuidance -> c.focusGuidance(cmd.item)
                 MapCommand.ClearRoute -> c.clearRoute()
                 is MapCommand.ShowTrip -> c.showTrip(cmd.trip)
+                is MapCommand.ShowExtras -> c.showExtras(cmd.extras)
                 MapCommand.StartFlyThrough -> c.playFlyThrough(vm::onFlyThroughProgress, vm::onFlyThroughEnded)
                 MapCommand.StopFlyThrough -> c.stopFlyThrough()
                 is MapCommand.Pitch -> c.setPitch(cmd.pitch)

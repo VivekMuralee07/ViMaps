@@ -25,6 +25,19 @@ data class Settings(
     val labels: LabelLanguage = LabelLanguage.ENGLISH,
     val showMetro: Boolean = true,
     val routePreference: RoutePreference = RoutePreference.FASTEST,
+    /** Include BMTC buses (from OpenStreetMap) in Metro directions. */
+    val includeBuses: Boolean = true,
+)
+
+/** A finished drive, for the trip history. */
+data class TripRecord(
+    val from: String,
+    val to: String,
+    val startMillis: Long,
+    val durationSec: Long,
+    val distanceM: Double,
+    val maxKmh: Int,
+    val arrived: Boolean,
 )
 
 /** Two places are "the same" when their names match and they're within ~50 m. */
@@ -44,18 +57,42 @@ class SavedStore(private val prefs: SharedPreferences) {
         labels = runCatching { LabelLanguage.valueOf(prefs.getString("labels", null)!!) }.getOrDefault(LabelLanguage.ENGLISH),
         showMetro = prefs.getBoolean("showMetro", true),
         routePreference = runCatching { RoutePreference.valueOf(prefs.getString("routePref", null)!!) }.getOrDefault(RoutePreference.FASTEST),
+        includeBuses = prefs.getBoolean("includeBuses", true),
     )
+
+    fun loadHistory(): List<TripRecord> = runCatching { decodeHistory(prefs.getString(KEY_HISTORY, null)) }.getOrDefault(emptyList())
+
+    fun saveHistory(h: List<TripRecord>) = prefs.edit().putString(KEY_HISTORY, encodeHistory(h)).apply()
 
     fun saveSettings(s: Settings) = prefs.edit()
         .putBoolean("autoNight", s.autoNight)
         .putString("labels", s.labels.name)
         .putBoolean("showMetro", s.showMetro)
         .putString("routePref", s.routePreference.name)
+        .putBoolean("includeBuses", s.includeBuses)
         .apply()
 
     companion object {
         private const val KEY_SAVED = "saved_places"
+        private const val KEY_HISTORY = "trip_history"
         const val MAX_RECENTS = 8
+        const val MAX_HISTORY = 50
+
+        fun withTrip(h: List<TripRecord>, t: TripRecord) = (listOf(t) + h).take(MAX_HISTORY)
+
+        fun encodeHistory(h: List<TripRecord>): String = JSONArray(h.map {
+            JSONObject().put("from", it.from).put("to", it.to).put("start", it.startMillis).put("dur", it.durationSec)
+                .put("dist", it.distanceM).put("max", it.maxKmh).put("arrived", it.arrived)
+        }).toString()
+
+        fun decodeHistory(json: String?): List<TripRecord> {
+            if (json.isNullOrBlank()) return emptyList()
+            val a = JSONArray(json)
+            return (0 until a.length()).map { a.getJSONObject(it) }.map {
+                TripRecord(it.optString("from"), it.optString("to"), it.optLong("start"), it.optLong("dur"),
+                    it.optDouble("dist"), it.optInt("max"), it.optBoolean("arrived"))
+            }
+        }
 
         fun withRecent(s: Saved, p: Place): Saved =
             s.copy(recents = (listOf(p) + s.recents.filterNot { it.sameAs(p) }).take(MAX_RECENTS))

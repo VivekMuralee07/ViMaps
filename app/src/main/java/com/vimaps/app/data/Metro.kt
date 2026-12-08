@@ -18,7 +18,12 @@ data class MetroLine(
     val colour: String,
     val segments: List<List<LatLon>>,
     val stops: List<MetroStation> = emptyList(),
+    val mode: TransitMode = TransitMode.METRO,
+    /** Route number for buses ("500D"). */
+    val ref: String? = null,
 )
+
+enum class TransitMode { METRO, BUS }
 
 data class MetroStation(val name: String, val location: LatLon)
 
