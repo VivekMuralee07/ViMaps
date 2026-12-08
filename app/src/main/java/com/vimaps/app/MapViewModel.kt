@@ -20,6 +20,10 @@ import com.vimaps.app.routing.RoutePlan
 import com.vimaps.app.ui.MapActions
 import com.vimaps.app.ui.NavUi
 import com.vimaps.app.ui.SearchStatus
+import com.vimaps.app.ui.UpdatePhase
+import com.vimaps.app.ui.UpdateUi
+import com.vimaps.app.update.UpdateInfo
+import com.vimaps.app.update.Updater
 import com.vimaps.app.ui.SearchTarget
 import com.vimaps.app.ui.Sheet
 import com.vimaps.app.ui.UiState
@@ -67,6 +71,21 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     var tileSearch: ((String) -> List<Place>)? = null
     private var instant: List<Place> = emptyList()
     private var tapJob: Job? = null
+    private val updater = Updater(app)
+    private var updateInfo: UpdateInfo? = null
+    private var downloadedApk: java.io.File? = null
+    private val prefs = app.getSharedPreferences("vimaps", android.content.Context.MODE_PRIVATE)
+
+    init {
+        _state.update { it.copy(update = it.update.copy(currentVersion = BuildConfig.VERSION_NAME)) }
+        // Quiet check on launch, at most every 12 hours.
+        if (System.currentTimeMillis() - prefs.getLong("lastUpdateCheck", 0) > 12 * 3600_000L) checkUpdates(manual = false)
+        viewModelScope.launch {
+            Updater.installMessages.collect { m ->
+                if (m != null) _state.update { it.copy(update = it.update.copy(phase = UpdatePhase.ERROR, message = m)) }
+            }
+        }
+    }
 
     /** Set by the map host: reads bridges from the currently loaded vector tiles. */
     var bridgesFromTiles: (() -> List<BridgeLine>)? = null
@@ -371,6 +390,79 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     }
 
     override fun onToggleVoice() = _state.update { it.copy(voiceOn = !it.voiceOn) }
+
+    // ------------------------------------------------------------- updates
+
+    override fun onOpenAbout() = _state.update { it.copy(showAbout = true, searchActive = false) }
+
+    override fun onCloseAbout() = _state.update { it.copy(showAbout = false) }
+
+    override fun onCheckUpdates() = checkUpdates(manual = true)
+
+    override fun onDismissUpdateBanner() = _state.update { it.copy(update = it.update.copy(bannerDismissed = true)) }
+
+    private fun setUpdate(f: (UpdateUi) -> UpdateUi) = _state.update { it.copy(update = f(it.update)) }
+
+    private fun checkUpdates(manual: Boolean) {
+        val phase = _state.value.update.phase
+        if (phase == UpdatePhase.CHECKING || phase == UpdatePhase.DOWNLOADING) return
+        if (manual) setUpdate { it.copy(phase = UpdatePhase.CHECKING, message = null) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { updater.check(BuildConfig.VERSION_NAME) } }
+            prefs.edit().putLong("lastUpdateCheck", System.currentTimeMillis()).apply()
+            result.onSuccess { info ->
+                updateInfo = info
+                setUpdate {
+                    if (info == null) it.copy(phase = if (manual) UpdatePhase.UP_TO_DATE else UpdatePhase.IDLE, message = null)
+                    else it.copy(phase = UpdatePhase.AVAILABLE, newVersion = info.version, notes = info.notes, sizeBytes = info.size, message = null, bannerDismissed = false)
+                }
+            }.onFailure { e ->
+                if (manual) setUpdate { it.copy(phase = UpdatePhase.ERROR, message = "Couldn't check for updates: ${e.message ?: "network error"}") }
+                else setUpdate { it.copy(phase = UpdatePhase.IDLE) }
+            }
+        }
+    }
+
+    override fun onUpdateAction() {
+        when (_state.value.update.phase) {
+            UpdatePhase.AVAILABLE -> downloadUpdate()
+            UpdatePhase.NEEDS_PERMISSION, UpdatePhase.READY -> installUpdate()
+            UpdatePhase.ERROR -> if (updateInfo != null) downloadUpdate() else checkUpdates(manual = true)
+            else -> checkUpdates(manual = true)
+        }
+    }
+
+    private fun downloadUpdate() {
+        val info = updateInfo ?: return
+        _state.update { it.copy(showAbout = true, update = it.update.copy(phase = UpdatePhase.DOWNLOADING, progress = 0f, message = null)) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { updater.download(info) { p -> setUpdate { u -> u.copy(progress = p) } } }
+            }
+            result.onSuccess { apk ->
+                downloadedApk = apk
+                setUpdate { it.copy(phase = UpdatePhase.READY, progress = 1f) }
+                installUpdate()
+            }.onFailure { e ->
+                setUpdate { it.copy(phase = UpdatePhase.ERROR, message = e.message ?: "Download failed") }
+            }
+        }
+    }
+
+    private fun installUpdate() {
+        val apk = downloadedApk ?: return downloadUpdate()
+        if (!updater.canInstall()) {
+            // One-time Android setting: "Allow from this source" for ViMaps.
+            setUpdate { it.copy(phase = UpdatePhase.NEEDS_PERMISSION, message = null) }
+            updater.openInstallPermissionSettings()
+            return
+        }
+        setUpdate { it.copy(phase = UpdatePhase.READY, message = null) }
+        Updater.postInstallMessage(null)
+        runCatching { updater.install(apk) }.onFailure { e ->
+            setUpdate { it.copy(phase = UpdatePhase.ERROR, message = "Couldn't start the installer: ${e.message}") }
+        }
+    }
 
     override fun onDismissError() = _state.update { it.copy(error = null) }
 

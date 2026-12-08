@@ -8,3 +8,7 @@ local.properties
 .kotlin/
 preview/node_modules/
 dist/
+signing/
+keystore.properties
+*.jks
+*.keystore

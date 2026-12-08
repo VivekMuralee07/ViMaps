@@ -72,6 +72,16 @@ class ScreenshotTest {
             suggestions = Bengaluru.search(""),
         ),
     )
+    @Test fun updateAvailable() = shot(
+        "7_update", "photo_3d",
+        UiState(
+            showSplash = false, showAbout = true,
+            update = com.vimaps.app.ui.UpdateUi(
+                currentVersion = "1.0.4", phase = com.vimaps.app.ui.UpdatePhase.DOWNLOADING, newVersion = "1.0.5",
+                notes = "Example release notes", sizeBytes = 15_000_000, progress = 0.42f,
+            ),
+        ),
+    )
     @Test fun splash() = shot("0_splash", "photo_3d", UiState(showSplash = true))
 
     @Test fun routeWithFlyover() {

@@ -9,6 +9,20 @@ import com.vimaps.app.routing.RoutePlan
 enum class Sheet { NONE, PLACE, ROUTE, NAVIGATING }
 
 /** What the search box is doing, shown as a status row under the results. */
+enum class UpdatePhase { IDLE, CHECKING, UP_TO_DATE, AVAILABLE, DOWNLOADING, READY, NEEDS_PERMISSION, ERROR }
+
+/** In-app update status, shown in the About sheet and as a banner. */
+data class UpdateUi(
+    val currentVersion: String = "",
+    val phase: UpdatePhase = UpdatePhase.IDLE,
+    val newVersion: String? = null,
+    val notes: String = "",
+    val sizeBytes: Long = 0,
+    val progress: Float = 0f,
+    val message: String? = null,
+    val bannerDismissed: Boolean = false,
+)
+
 /** Which field the search box is filling in. */
 enum class SearchTarget { DESTINATION, ORIGIN }
 
@@ -45,6 +59,8 @@ data class UiState(
     val voiceOn: Boolean = true,
     val stepsExpanded: Boolean = false,
     val greeting: String = "Namaskara, Bengaluru",
+    val showAbout: Boolean = false,
+    val update: UpdateUi = UpdateUi(),
 ) {
     /** What the From field shows: the chosen start, your GPS position, or the fallback start. */
     val originLabel: String
@@ -86,4 +102,10 @@ interface MapActions {
     fun onDismissError() {}
     fun onMapLongPress(p: LatLon) {}
     fun onMapTap(p: LatLon, feature: Place?) {}
+    fun onOpenAbout() {}
+    fun onCloseAbout() {}
+    fun onCheckUpdates() {}
+    /** Main update button: download, grant install permission, or install, depending on phase. */
+    fun onUpdateAction() {}
+    fun onDismissUpdateBanner() {}
 }

@@ -72,6 +72,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.remember
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.text.KeyboardActions
@@ -143,6 +144,10 @@ fun MapScreen(
                         AnimatedVisibility(state.searchActive && (state.suggestions.isNotEmpty() || state.query.isNotBlank() || state.searchTarget == SearchTarget.ORIGIN)) {
                             Suggestions(state, actions)
                         }
+                        AnimatedVisibility(
+                            !state.searchActive && !state.showAbout && state.sheet == Sheet.NONE &&
+                                state.update.phase == UpdatePhase.AVAILABLE && !state.update.bannerDismissed,
+                        ) { UpdateBanner(state.update, actions) }
                         AnimatedVisibility(!state.searchActive && state.sheet == Sheet.NONE) {
                             Column {
                                 ModeSwitcher(state.mode, actions)
@@ -182,12 +187,21 @@ fun MapScreen(
                 label = "sheet",
             ) { sheet ->
                 when (sheet) {
-                    Sheet.NONE -> if (!state.searchActive) ExploreDeck(actions) else Spacer(Modifier.height(1.dp))
+                    Sheet.NONE -> if (!state.searchActive && !state.showAbout) ExploreDeck(actions) else Spacer(Modifier.height(1.dp))
                     Sheet.PLACE -> state.selectedPlace?.let { PlaceCard(it, state, actions) }
                     Sheet.ROUTE -> RouteSheet(state, actions)
                     Sheet.NAVIGATING -> NavBottom(state, actions)
                 }
             }
+        }
+
+        AnimatedVisibility(
+            state.showAbout,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = slideInVertically { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut(),
+        ) {
+            Box(Modifier.navigationBarsPadding()) { AboutSheet(state.update, actions) }
         }
 
         state.error?.let { msg ->
@@ -215,8 +229,17 @@ private fun SearchBar(state: UiState, actions: MapActions) {
     LaunchedEffect(state.searchActive) { if (!state.searchActive) focus.clearFocus() }
     Glass(Modifier.padding(horizontal = 14.dp).fillMaxWidth().height(58.dp), shape = RoundedCornerShape(29.dp)) {
         Row(Modifier.fillMaxSize().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(42.dp).clip(CircleShape).background(VM.Accent), contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.Place, null, tint = VM.Night, modifier = Modifier.size(22.dp))
+            // The ViMaps logo opens About & updates; a dot means an update is waiting.
+            Box {
+                Box(
+                    Modifier.size(42.dp).clip(CircleShape).background(VM.Accent).clickable(onClick = actions::onOpenAbout),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Place, "About ViMaps and updates", tint = VM.Night, modifier = Modifier.size(22.dp))
+                }
+                if (state.update.phase == UpdatePhase.AVAILABLE) {
+                    Box(Modifier.align(Alignment.TopEnd).size(12.dp).clip(CircleShape).background(VM.Amber).border(2.dp, VM.Ink, CircleShape))
+                }
             }
             Spacer(Modifier.width(12.dp))
             Box(Modifier.weight(1f)) {
@@ -721,6 +744,87 @@ private fun NavBottom(state: UiState, actions: MapActions) {
                 Modifier.clip(RoundedCornerShape(20.dp)).background(VM.BelowBrush).clickable(onClick = actions::onStopNavigation)
                     .padding(horizontal = 20.dp, vertical = 12.dp),
             ) { Text("Exit", color = VM.Text, style = MaterialTheme.typography.labelLarge) }
+        }
+    }
+}
+
+// ==================================================================== updates
+
+@Composable
+private fun UpdateBanner(u: UpdateUi, actions: MapActions) {
+    Glass(Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp).fillMaxWidth(), brush = Brush.linearGradient(listOf(Color(0xF2402A00), Color(0xF2141A38))), shape = RoundedCornerShape(20.dp)) {
+        Row(Modifier.padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.SystemUpdate, null, tint = VM.Amber, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Text("ViMaps ${u.newVersion} is available", color = VM.Text, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            Box(
+                Modifier.clip(RoundedCornerShape(16.dp)).background(VM.FlyoverBrush).clickable(onClick = actions::onUpdateAction)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            ) { Text("Update", color = VM.Night, style = MaterialTheme.typography.labelLarge) }
+            Icon(
+                Icons.Filled.Close, "Later", tint = VM.TextDim,
+                modifier = Modifier.size(36.dp).clip(CircleShape).clickable(onClick = actions::onDismissUpdateBanner).padding(8.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AboutSheet(u: UpdateUi, actions: MapActions) {
+    Glass(Modifier.padding(12.dp).fillMaxWidth(), brush = VM.SheetBrush, shape = RoundedCornerShape(28.dp)) {
+        Column(Modifier.padding(20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).background(VM.Accent), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Place, null, tint = VM.Night, modifier = Modifier.size(26.dp))
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("ViMaps", style = MaterialTheme.typography.headlineSmall.copy(brush = VM.Accent))
+                    Text("Version ${u.currentVersion} · Bengaluru in 3D", color = VM.TextDim, style = MaterialTheme.typography.bodySmall)
+                }
+                CloseButton(actions::onCloseAbout)
+            }
+            Spacer(Modifier.height(18.dp))
+            Text("APP UPDATES", color = VM.TextFaint, style = MaterialTheme.typography.labelSmall)
+            Spacer(Modifier.height(6.dp))
+            val sizeMb = if (u.sizeBytes > 0) String.format(java.util.Locale.US, " (%.1f MB)", u.sizeBytes / 1_048_576.0) else ""
+            val (status, color) = when (u.phase) {
+                UpdatePhase.IDLE -> "Tap below to check for a new version." to VM.TextDim
+                UpdatePhase.CHECKING -> "Checking for updates…" to VM.Teal
+                UpdatePhase.UP_TO_DATE -> "You're on the latest version." to VM.Teal
+                UpdatePhase.AVAILABLE -> "Version ${u.newVersion} is available$sizeMb." to VM.Amber
+                UpdatePhase.DOWNLOADING -> "Downloading version ${u.newVersion}… ${(u.progress * 100).toInt()}%" to VM.Teal
+                UpdatePhase.READY -> "Downloaded. Confirm the install in Android's prompt." to VM.Teal
+                UpdatePhase.NEEDS_PERMISSION -> "Allow ViMaps to install updates (\"Allow from this source\"), then come back and tap Install." to VM.Amber
+                UpdatePhase.ERROR -> (u.message ?: "Something went wrong.") to VM.Rose
+            }
+            Text(status, color = color, style = MaterialTheme.typography.bodyMedium)
+            if (u.phase == UpdatePhase.DOWNLOADING) {
+                Spacer(Modifier.height(10.dp))
+                Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(VM.GlassLight)) {
+                    Box(Modifier.fillMaxWidth(u.progress).height(6.dp).clip(CircleShape).background(VM.Accent))
+                }
+            }
+            if (u.notes.isNotBlank() && u.phase in setOf(UpdatePhase.AVAILABLE, UpdatePhase.DOWNLOADING, UpdatePhase.READY, UpdatePhase.NEEDS_PERMISSION)) {
+                Spacer(Modifier.height(12.dp))
+                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(VM.GlassLight).padding(12.dp)) {
+                    Text("What's new\n" + u.notes, color = VM.Text, style = MaterialTheme.typography.bodySmall, maxLines = 10, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            val label = when (u.phase) {
+                UpdatePhase.AVAILABLE -> "Download & install"
+                UpdatePhase.NEEDS_PERMISSION, UpdatePhase.READY -> "Install"
+                UpdatePhase.ERROR -> "Try again"
+                UpdatePhase.CHECKING, UpdatePhase.DOWNLOADING -> null
+                else -> "Check for updates"
+            }
+            if (label != null) PrimaryButton(label, Icons.Filled.SystemUpdate, Modifier.fillMaxWidth(), onClick = actions::onUpdateAction)
+            Spacer(Modifier.height(14.dp))
+            Text(
+                "Free map data © OpenStreetMap contributors · OpenFreeMap · Imagery © Esri, Maxar, Earthstar Geographics · Routing OSRM · Search Photon & Nominatim",
+                color = VM.TextFaint, style = MaterialTheme.typography.bodySmall,
+            )
         }
     }
 }
