@@ -62,6 +62,8 @@ sealed interface MapCommand {
     /** Draw a metro trip (null clears it). */
     data class ShowTrip(val trip: com.vimaps.app.routing.MetroTrip?) : MapCommand
     data class ShowExtras(val extras: com.vimaps.app.routing.RouteExtras?) : MapCommand
+    /** Food place markers (empty clears them); [selected] is highlighted. */
+    data class ShowEats(val eats: List<com.vimaps.app.data.Eatery>, val selected: String? = null) : MapCommand
     data object StartFlyThrough : MapCommand
     data object StopFlyThrough : MapCommand
     data class Pitch(val pitch: Double) : MapCommand
@@ -107,6 +109,12 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     private var driveMax = 0
     private var driveLast: LatLon? = null
     private var cameraWarned = -1.0
+    private val timetableRepo = com.vimaps.app.data.MetroTimetableRepository(app.filesDir, { runCatching { app.assets.open("bmrcl-gtfs.zip") }.getOrNull() })
+    private var timetable: com.vimaps.app.data.MetroTimetable? = null
+    private val alertsClient = com.vimaps.app.data.MetroAlertsClient()
+    private var alertsAt = 0L
+    private val eatsClient = com.vimaps.app.data.EatsClient()
+    private var eatsJob: Job? = null
     private var lastAutoNight: Boolean? = null
     private var lastFixAt = 0L
 
@@ -130,6 +138,15 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         }
         loadMetro()
         loadLandmarks()
+        loadTimetable()
+        // Station boards and alerts stay current while open.
+        viewModelScope.launch {
+            while (true) {
+                delay(30_000L)
+                if (_state.value.stationBoard != null) onRefreshBoard()
+                if (_state.value.travelMode == TravelMode.METRO || _state.value.stationBoard != null) loadAlerts()
+            }
+        }
         // Background navigation: GPS fixes and the notification's Stop button.
         viewModelScope.launch {
             NavSession.locations.collect { onLocation(LatLon(it.latitude, it.longitude), if (it.hasSpeed()) it.speed * 3.6 else null) }
@@ -293,6 +310,114 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         searchJob?.cancel()
         _state.update { it.copy(selectedPlace = place, query = place.name, searchActive = false, searchStatus = SearchStatus.IDLE, sheet = Sheet.PLACE) }
         send(MapCommand.PreviewDestination(place.location, fly))
+        onRefreshBoard()
+    }
+
+    // ------------------------------------------------------------ metro timetable & alerts
+
+    private fun loadTimetable() {
+        viewModelScope.launch {
+            timetable = withContext(Dispatchers.IO) { runCatching { timetableRepo.load() }.getOrNull() }
+            onRefreshBoard()
+            if (timetableRepo.isStale()) {
+                withContext(Dispatchers.IO) { runCatching { timetableRepo.refresh() }.getOrNull() }?.let { fresh ->
+                    if (fresh.version >= (timetable?.version ?: "")) { timetable = fresh; onRefreshBoard() }
+                }
+            }
+        }
+    }
+
+    private fun loadAlerts(force: Boolean = false) {
+        if (!force && System.currentTimeMillis() - alertsAt < 5 * 60_000L) return
+        alertsAt = System.currentTimeMillis()
+        viewModelScope.launch {
+            val list = withContext(Dispatchers.IO) { runCatching { alertsClient.fetch() }.getOrNull() } ?: return@launch
+            val now = System.currentTimeMillis()
+            _state.update { it.copy(metroAlerts = list.filter { a -> a.activeAt(now) }) }
+        }
+    }
+
+    /** A metro station within 250 m of a place: Namma Metro stations, mapped stops, landmarks next to one. */
+    private fun stationFor(place: Place): Int? {
+        val tt = timetable ?: return null
+        val idx = tt.nearestStation(place.location, 250.0) ?: return null
+        val metroish = place.category == Place.Category.TRANSIT || place.name.contains("metro", true) || place.name.contains("station", true) ||
+            Geo.distance(place.location, tt.stations[idx].location) < 120 ||
+            tt.stations[idx].name.split(' ', '(').firstOrNull()?.let { place.name.startsWith(it, true) } == true
+        return if (metroish) idx else null
+    }
+
+    override fun onRefreshBoard() {
+        val s = _state.value
+        val place = s.selectedPlace
+        val tt = timetable
+        if (place == null || tt == null || s.sheet != Sheet.PLACE) { if (s.stationBoard != null) _state.update { it.copy(stationBoard = null) }; return }
+        val idx = stationFor(place) ?: run { if (s.stationBoard != null) _state.update { it.copy(stationBoard = null) }; return }
+        val (date, sec) = com.vimaps.app.data.MetroTimetableRepository.today()
+        val groups = tt.board(idx, date, sec)
+        _state.update { it.copy(stationBoard = com.vimaps.app.ui.StationBoardUi(tt.stations[idx].name, groups, sec, tt.validUntil)) }
+        loadAlerts()
+    }
+
+    // ------------------------------------------------------------ food nearby
+
+    override fun onShowEats(place: Place?) {
+        val s = _state.value
+        val p = place ?: s.selectedPlace ?: s.plan?.let { Place(it.destinationName, "", it.destination) } ?: return
+        val ui = com.vimaps.app.ui.EatsUi(p.name, p.location, radius = s.eats?.radius ?: 500)
+        _state.update { it.copy(eats = ui, showAbout = false) }
+        eatsJob?.cancel()
+        eatsJob = viewModelScope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { eatsClient.fetch(p.location, 1000) } }
+            _state.update { st ->
+                val e = st.eats ?: return@update st
+                r.fold(
+                    { list -> st.copy(eats = e.copy(all = list, loading = false, error = null)) },
+                    { st.copy(eats = e.copy(loading = false, error = "Couldn't load food places. Check your internet connection and try again.")) },
+                )
+            }
+            showEatMarkers()
+        }
+    }
+
+    private fun showEatMarkers() {
+        val e = _state.value.eats
+        send(MapCommand.ShowEats(e?.shown.orEmpty(), e?.selectedId))
+    }
+
+    override fun onEatsRadius(meters: Int) {
+        _state.update { it.copy(eats = it.eats?.copy(radius = meters, selectedId = null)) }
+        showEatMarkers()
+    }
+
+    override fun onEatsFilter(f: com.vimaps.app.ui.EatFilter) {
+        _state.update { st -> st.copy(eats = st.eats?.let { e -> e.copy(filters = if (f in e.filters) e.filters - f else e.filters + f, selectedId = null) }) }
+        showEatMarkers()
+    }
+
+    override fun onEaterySelect(id: String?) {
+        val e = _state.value.eats ?: return
+        val sel = if (e.selectedId == id) null else id
+        _state.update { it.copy(eats = e.copy(selectedId = sel)) }
+        showEatMarkers()
+        e.all.firstOrNull { it.id == sel }?.let { send(MapCommand.PreviewDestination(it.location, true)) }
+    }
+
+    override fun onEateryDirections(e: com.vimaps.app.data.Eatery) {
+        onCloseEats()
+        val s = _state.value
+        val place = Place(e.name, listOfNotNull(e.kind.label, e.cuisineLabel.ifEmpty { null }).joinToString(" · "), e.location, Place.Category.CUSTOM)
+        if (s.sheet == Sheet.NAVIGATING) onStopNavigation()
+        // From wherever you are now (or were heading) to the eatery.
+        if (s.arrivedAt != null) _state.update { it.copy(arrivedAt = null, origin = null) }
+        selectPlace(place, fly = true)
+        onDirections()
+    }
+
+    override fun onCloseEats() {
+        eatsJob?.cancel()
+        _state.update { it.copy(eats = null) }
+        send(MapCommand.ShowEats(emptyList()))
     }
 
     /**
@@ -386,7 +511,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
             }
             Sheet.PLACE -> {
                 send(MapCommand.PreviewDestination(null))
-                _state.update { it.copy(sheet = Sheet.NONE, selectedPlace = null, query = "") }
+                _state.update { it.copy(sheet = Sheet.NONE, selectedPlace = null, query = "", stationBoard = null) }
             }
             Sheet.NAVIGATING -> onStopNavigation()
             Sheet.NONE -> Unit
@@ -739,20 +864,29 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         tripJob?.cancel()
         tripJob = viewModelScope.launch {
             val lines = if (withBuses) buses else emptyList()
-            val trip = withContext(Dispatchers.Default) {
+            val raw = withContext(Dispatchers.Default) {
                 runCatching { MetroRouter(net, lines).plan(from.location, from.name, to.location, to.name, System.currentTimeMillis()) }.getOrNull()
             }
+            val trip = raw?.let { timetabled(it) }
+            loadAlerts()
             _state.update {
                 it.copy(trip = trip, selectedLeg = null,
                     tripMessage = if (trip == null) "No metro route found: the metro line data is incomplete for this trip." else null)
             }
             if (_state.value.travelMode == TravelMode.METRO && _state.value.sheet == Sheet.ROUTE) send(MapCommand.ShowTrip(trip))
             // Then swap the straight-line walks for real footpaths.
-            val better = trip?.let { withContext(Dispatchers.IO) { runCatching { refiner.refine(it) }.getOrNull() } } ?: return@launch
+            val better = raw?.let { withContext(Dispatchers.IO) { runCatching { refiner.refine(it) }.getOrNull() } }?.let { timetabled(it) } ?: return@launch
             if (_state.value.trip !== trip) return@launch
             _state.update { it.copy(trip = better) }
             if (_state.value.travelMode == TravelMode.METRO && _state.value.sheet == Sheet.ROUTE) send(MapCommand.ShowTrip(better))
         }
+    }
+
+    /** Puts scheduled trains on the metro rides, if the timetable is loaded. */
+    private fun timetabled(trip: com.vimaps.app.routing.MetroTrip): com.vimaps.app.routing.MetroTrip {
+        val tt = timetable ?: return trip
+        val (date, sec) = com.vimaps.app.data.MetroTimetableRepository.today()
+        return runCatching { com.vimaps.app.routing.TimetableTrip.apply(trip, tt, date, sec) }.getOrDefault(trip)
     }
 
     private fun loadLandmarks() {

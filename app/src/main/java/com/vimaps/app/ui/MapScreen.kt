@@ -65,6 +65,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Work
+import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.DisposableEffect
@@ -230,7 +231,7 @@ fun MapScreen(
         // ------------------------------------------------------------ bottom
         Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) {
             AnimatedContent(
-                targetState = if (previewing) "preview" else state.sheet,
+                targetState = if (previewing) "preview" else if (state.eats != null) "eats" else state.sheet,
                 transitionSpec = {
                     (slideInVertically(tween(420)) { it } + fadeIn(tween(300))) togetherWith
                         (slideOutVertically(tween(300)) { it } + fadeOut(tween(200)))
@@ -239,6 +240,7 @@ fun MapScreen(
             ) { sheet ->
                 when (sheet) {
                     "preview" -> FlyThroughHud(state, actions)
+                    "eats" -> EatsPanel(state, actions)
                     Sheet.NONE -> if (!state.searchActive && !state.showAbout) ExploreDeck(actions) else Spacer(Modifier.height(1.dp))
                     Sheet.PLACE -> state.selectedPlace?.let { PlaceCard(it, state, actions) }
                     Sheet.ROUTE -> RouteSheet(state, actions)
@@ -621,7 +623,7 @@ private fun LandmarkCard(p: Place, onClick: () -> Unit) {
 @Composable
 private fun PlaceCard(p: Place, state: UiState, actions: MapActions) {
     Glass(Modifier.padding(12.dp).fillMaxWidth(), brush = VM.SheetBrush, shape = RoundedCornerShape(28.dp)) {
-        Column(Modifier.padding(20.dp)) {
+        Column(Modifier.heightIn(max = 640.dp).verticalScroll(rememberScrollState()).padding(20.dp)) {
             Row(verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f)) {
                     Text(p.name, color = VM.Text, style = MaterialTheme.typography.headlineSmall)
@@ -658,6 +660,12 @@ private fun PlaceCard(p: Place, state: UiState, actions: MapActions) {
                 SmallAction(if (fav) Icons.Filled.Star else Icons.Filled.StarBorder, if (fav) "Saved" else "Save", if (fav) VM.Amber else VM.Text) { actions.onToggleFavorite(p) }
                 SmallAction(Icons.Filled.Home, "Set as Home", VM.Text) { actions.onSetHome(p) }
                 SmallAction(Icons.Filled.Work, "Set as Work", VM.Text) { actions.onSetWork(p) }
+            }
+            Spacer(Modifier.height(8.dp))
+            SmallAction(Icons.Filled.Restaurant, "Food nearby", VM.Amber) { actions.onShowEats(p) }
+            state.stationBoard?.let { b ->
+                Spacer(Modifier.height(12.dp))
+                StationBoardSection(b, state.metroAlerts)
             }
         }
     }
@@ -730,6 +738,8 @@ private fun RouteSheet(state: UiState, actions: MapActions) {
                     Text("Along the route: " + parts.joinToString(" · "), color = VM.TextDim, style = MaterialTheme.typography.labelMedium)
                 }
             }
+            Spacer(Modifier.height(8.dp))
+            SmallAction(Icons.Filled.Restaurant, "Food near ${plan.destinationName.take(28)}", VM.Amber) { actions.onShowEats(null) }
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 PrimaryButton("Start", Icons.Filled.Navigation, Modifier.weight(1f), onClick = actions::onStartNavigation)
@@ -805,6 +815,10 @@ private fun MetroTripContent(state: UiState, actions: MapActions) {
         }
     }
     Text(trip.summary, color = VM.TextDim, style = MaterialTheme.typography.bodySmall)
+    val rideLines = trip.legs.filter { it.kind == TripLegKind.RIDE && it.mode == TransitMode.METRO }.mapNotNull { it.lineName }
+    state.metroAlerts.filter { a -> rideLines.any { a.concerns(it) } }.take(2).forEach { a ->
+        Spacer(Modifier.height(6.dp)); AlertBanner(a)
+    }
     trip.warnings.forEach { w ->
         Spacer(Modifier.height(6.dp))
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0x33FFB020)).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -821,6 +835,7 @@ private fun MetroTripContent(state: UiState, actions: MapActions) {
             when { state.busesLoading -> "Loading buses…"; state.settings.includeBuses -> "Buses on"; else -> "Buses off" },
             if (state.settings.includeBuses) VM.Sky else VM.TextDim, onClick = actions::onToggleBuses,
         )
+        SmallAction(Icons.Filled.Restaurant, "Food", VM.Amber) { actions.onShowEats(null) }
     }
     Spacer(Modifier.height(8.dp))
     // Coloured strip: one segment per leg, sized by time.
@@ -838,7 +853,8 @@ private fun MetroTripContent(state: UiState, actions: MapActions) {
         itemsIndexed(trip.legs) { i, leg -> TripLegCard(leg, i == state.selectedLeg) { actions.onTripLegTap(i) } }
         item {
             Text(
-                "Times are estimates from BMRCL's typical train frequency and speeds (no live timetable); fares from BMRCL's published slabs. Check the BMRCL app for exact times. Metro and bus data © OpenStreetMap contributors.",
+                if (trip.timetabled) "Train times are from BMRCL's published timetable (community bmrcl-gtfs feed), not live: trains can run a few minutes off. Walks and buses are estimates; fares from BMRCL's slabs. Map data © OpenStreetMap contributors."
+                else "Times are estimates from BMRCL's typical train frequency and speeds; fares from BMRCL's published slabs. Check the BMRCL app for exact times. Metro and bus data © OpenStreetMap contributors.",
                 color = VM.TextFaint, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp),
             )
         }
@@ -1251,7 +1267,10 @@ private fun ArrivalCard(name: String, actions: MapActions) {
             Text("You have arrived", color = VM.TextDim, style = MaterialTheme.typography.labelLarge)
             Text(name, color = VM.Text, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(16.dp))
-            PrimaryButton("Done", Icons.Filled.CheckCircle, Modifier.fillMaxWidth(), onClick = actions::onArrivalDone)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                PrimaryButton("Done", Icons.Filled.CheckCircle, Modifier.weight(1f), onClick = actions::onArrivalDone)
+                SecondaryButton("Food nearby", Icons.Filled.Restaurant) { actions.onShowEats(null) }
+            }
         }
     }
 }
@@ -1446,7 +1465,7 @@ private fun SettingRow(title: String, subtitle: String, on: Boolean, onToggle: (
 }
 
 @Composable
-private fun SmallAction(icon: ImageVector, text: String, tint: Color, onClick: () -> Unit) {
+internal fun SmallAction(icon: ImageVector, text: String, tint: Color, onClick: () -> Unit) {
     Row(
         Modifier.clip(RoundedCornerShape(14.dp)).background(VM.GlassLight).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1469,14 +1488,14 @@ private fun Endpoint(color: Color, text: String, onClick: () -> Unit = {}) {
 }
 
 @Composable
-private fun CloseButton(onClick: () -> Unit) {
+internal fun CloseButton(onClick: () -> Unit) {
     Box(Modifier.size(36.dp).clip(CircleShape).background(VM.GlassLight).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
         Icon(Icons.Filled.Close, "Close", tint = VM.Text, modifier = Modifier.size(18.dp))
     }
 }
 
 @Composable
-private fun PrimaryButton(text: String, icon: ImageVector, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun PrimaryButton(text: String, icon: ImageVector, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Row(
         modifier.height(52.dp).clip(RoundedCornerShape(26.dp)).background(VM.Accent).clickable(onClick = onClick).padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
@@ -1488,7 +1507,7 @@ private fun PrimaryButton(text: String, icon: ImageVector, modifier: Modifier = 
 }
 
 @Composable
-private fun SecondaryButton(text: String, icon: ImageVector, onClick: () -> Unit) {
+internal fun SecondaryButton(text: String, icon: ImageVector, onClick: () -> Unit) {
     Row(
         Modifier.height(52.dp).widthIn(min = 120.dp).clip(RoundedCornerShape(26.dp)).background(VM.GlassLight)
             .border(1.dp, VM.Stroke, RoundedCornerShape(26.dp)).clickable(onClick = onClick).padding(horizontal = 18.dp),

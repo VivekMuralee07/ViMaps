@@ -179,6 +179,7 @@ private fun MapHost(vm: MapViewModel, state: com.vimaps.app.ui.UiState) {
                 MapCommand.ClearRoute -> c.clearRoute()
                 is MapCommand.ShowTrip -> c.showTrip(cmd.trip)
                 is MapCommand.ShowExtras -> c.showExtras(cmd.extras)
+                is MapCommand.ShowEats -> c.showEats(cmd.eats, cmd.selected)
                 MapCommand.StartFlyThrough -> c.playFlyThrough(vm::onFlyThroughProgress, vm::onFlyThroughEnded)
                 MapCommand.StopFlyThrough -> c.stopFlyThrough()
                 is MapCommand.Pitch -> c.setPitch(cmd.pitch)

@@ -66,6 +66,7 @@ import org.maplibre.android.style.layers.PropertyFactory.textField
 import org.maplibre.android.style.layers.PropertyFactory.textFont
 import org.maplibre.android.style.layers.PropertyFactory.textHaloColor
 import org.maplibre.android.style.layers.PropertyFactory.textHaloWidth
+import org.maplibre.android.style.layers.PropertyFactory.textMaxWidth
 import org.maplibre.android.style.layers.PropertyFactory.textOffset
 import org.maplibre.android.style.layers.PropertyFactory.textOptional
 import org.maplibre.android.style.layers.PropertyFactory.textSize
@@ -142,6 +143,7 @@ class MapController(private val context: Context, val map: MapLibreMap) {
             showMetro(metro, metroVisible)
             currentTrip?.let { showTrip(it, fit = false) }
             currentExtras?.let { showExtras(it) }
+            if (currentEats.first.isNotEmpty()) showEats(currentEats.first, currentEats.second)
             sun?.let { (az, alt, mode) -> applySun(az, alt, mode) }
             landmarks?.let { showLandmarks(it) }
             onReady()
@@ -155,7 +157,9 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         style.addImage(IMG_LANDMARK, landmarkStar())
         com.vimaps.app.routing.PoiKind.entries.forEach { style.addImage("vm-poi-${it.name}", emojiBadge(it.emoji, "#FFFFFF")) }
         style.addImage(IMG_CAMERA, emojiBadge("📷", "#FFE1E1"))
+        com.vimaps.app.data.EatKind.entries.forEach { style.addImage("vm-eat-${it.name}", emojiBadge(it.emoji, "#FFF4E8")) }
         style.addSource(GeoJsonSource(SRC_EXTRAS))
+        style.addSource(GeoJsonSource(SRC_EATS))
         style.addSource(GeoJsonSource(SRC_LANDMARKS_3D))
         style.addSource(GeoJsonSource(SRC_ALTS))
         style.addSource(GeoJsonSource(SRC_TRIP))
@@ -299,6 +303,13 @@ class MapController(private val context: Context, val map: MapLibreMap) {
             iconImage(get("icon")), iconAllowOverlap(true), iconIgnorePlacement(true),
             iconSize(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(11, 0.55f), Expression.stop(16, 0.9f))),
         ).also { it.minZoom = 11.5f })
+        // Food places around a destination, with names; the selected one larger.
+        style.addLayer(SymbolLayer(L_EATS, SRC_EATS).withProperties(
+            iconImage(get("icon")), iconAllowOverlap(true),
+            iconSize(Expression.switchCase(get("sel"), literal(1.25f), literal(0.85f))),
+            textField(get("name")), textSize(11f), textOffset(arrayOf(0f, 1.6f)), textFont(arrayOf("Noto Sans Regular")), textAnchor(Property.TEXT_ANCHOR_TOP),
+            textColor("#FFFFFF"), textHaloColor("#B0101828"), textHaloWidth(1.4f), textOptional(true), textMaxWidth(8f),
+        ))
 
         // Landmarks: their real OpenStreetMap outlines in warm sandstone, drawn slightly larger
         // than the plain grey building so they cover it, and Vidhana Soudha's dome on top.
@@ -519,6 +530,22 @@ class MapController(private val context: Context, val map: MapLibreMap) {
             feats += Feature.fromGeometry(Point.fromLngLat(at.lon, at.lat)).also { it.addStringProperty("icon", IMG_CAMERA) }
         }
         style.getSourceAs<GeoJsonSource>(SRC_EXTRAS)?.setGeoJson(FeatureCollection.fromFeatures(feats))
+    }
+
+    private var currentEats: Pair<List<com.vimaps.app.data.Eatery>, String?> = emptyList<com.vimaps.app.data.Eatery>() to null
+
+    /** Food place markers; an empty list clears them. */
+    fun showEats(eats: List<com.vimaps.app.data.Eatery>, selected: String?) {
+        currentEats = eats to selected
+        val style = map.style ?: return
+        if (!styleReady) return
+        val feats = eats.map { e ->
+            Feature.fromGeometry(Point.fromLngLat(e.location.lon, e.location.lat)).also {
+                it.addStringProperty("icon", "vm-eat-${e.kind.name}"); it.addStringProperty("name", e.name)
+                it.addBooleanProperty("sel", e.id == selected)
+            }
+        }
+        style.getSourceAs<GeoJsonSource>(SRC_EATS)?.setGeoJson(FeatureCollection.fromFeatures(feats))
     }
 
     private fun isNightStyle(style: Style) = runCatching { style.json.contains("ViMaps Night") }.getOrDefault(false)
@@ -948,6 +975,8 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         private const val L_LANDMARKS = "vm-landmarks"
         private const val SRC_TRIP = "vm-trip"
         private const val SRC_EXTRAS = "vm-extras"
+        private const val SRC_EATS = "vm-eats"
+        private const val L_EATS = "vm-eats"
         private const val SRC_LANDMARKS_3D = "vm-landmarks-3d"
         private const val L_EXTRAS = "vm-extras"
         private const val L_LANDMARK_BUILDINGS = "vm-landmark-buildings"
