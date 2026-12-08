@@ -60,6 +60,19 @@ import org.maplibre.android.style.layers.PropertyFactory.lineGradient
 import org.maplibre.android.style.layers.PropertyFactory.lineJoin
 import org.maplibre.android.style.layers.PropertyFactory.lineOpacity
 import org.maplibre.android.style.layers.PropertyFactory.lineWidth
+import org.maplibre.android.style.layers.PropertyFactory.textAnchor
+import org.maplibre.android.style.layers.PropertyFactory.textColor
+import org.maplibre.android.style.layers.PropertyFactory.textField
+import org.maplibre.android.style.layers.PropertyFactory.textFont
+import org.maplibre.android.style.layers.PropertyFactory.textHaloColor
+import org.maplibre.android.style.layers.PropertyFactory.textHaloWidth
+import org.maplibre.android.style.layers.PropertyFactory.textOffset
+import org.maplibre.android.style.layers.PropertyFactory.textOptional
+import org.maplibre.android.style.layers.PropertyFactory.textSize
+import org.maplibre.android.style.layers.PropertyFactory.visibility
+import com.vimaps.app.data.Bengaluru
+import com.vimaps.app.data.MetroNetwork
+import com.vimaps.app.data.Place
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonOptions
 import org.maplibre.android.style.sources.GeoJsonSource
@@ -83,6 +96,9 @@ class MapController(private val context: Context, val map: MapLibreMap) {
     private var flyAnim: ValueAnimator? = null
     private var pulseAnim: ValueAnimator? = null
     private var currentPlan: RoutePlan? = null
+    private var altPlans: List<RoutePlan> = emptyList()
+    private var metro: MetroNetwork? = null
+    private var metroVisible = true
     private var styleReady = false
     var onUserGesture: (() -> Unit)? = null
 
@@ -118,7 +134,8 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         map.setStyle(Style.Builder().fromJson(styleJson)) { style ->
             addRuntimeLayers(style)
             styleReady = true
-            currentPlan?.let { showRoute(it, animate = false) }
+            currentPlan?.let { showRoute(it, altPlans, animate = false) }
+            showMetro(metro, metroVisible)
             onReady()
         }
     }
@@ -127,6 +144,15 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         style.addImage(IMG_DEST, destinationPin())
         style.addImage(IMG_ORIGIN, originDot())
         style.addImage(IMG_FLYOVER, flyoverBadge())
+        style.addImage(IMG_LANDMARK, landmarkStar())
+        style.addSource(GeoJsonSource(SRC_ALTS))
+        style.addSource(GeoJsonSource(SRC_METRO_LINES))
+        style.addSource(GeoJsonSource(SRC_METRO_STATIONS))
+        style.addSource(GeoJsonSource(SRC_LANDMARKS, FeatureCollection.fromFeatures(
+            Bengaluru.places.filter { it.category == Place.Category.LANDMARK || it.category == Place.Category.PARK }.map {
+                Feature.fromGeometry(Point.fromLngLat(it.location.lon, it.location.lat)).also { f -> f.addStringProperty("name", it.name) }
+            },
+        )))
 
         style.addSource(GeoJsonSource(SRC_ROUTE, GeoJsonOptions().withLineMetrics(true)))
         style.addSource(GeoJsonSource(SRC_FLYOVER_LINE))
@@ -182,13 +208,57 @@ class MapController(private val context: Context, val map: MapLibreMap) {
             iconImage(IMG_DEST), iconAllowOverlap(true), iconIgnorePlacement(true), iconAnchor(Property.ICON_ANCHOR_BOTTOM),
         )
 
+        // Namma Metro: each line in its own colour, white-ringed stations with names from zoom 13.
+        val metroCasing = LineLayer(L_METRO_CASING, SRC_METRO_LINES).withProperties(
+            lineColor("#FFFFFF"), lineOpacity(0.55f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
+            lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(10, 3.5f), Expression.stop(16, 9f))),
+        )
+        val metroLine = LineLayer(L_METRO, SRC_METRO_LINES).withProperties(
+            lineColor(Expression.toColor(get("colour"))), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
+            lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(10, 2f), Expression.stop(16, 5.5f))),
+        )
+        val metroStations = CircleLayer(L_METRO_STATIONS, SRC_METRO_STATIONS).withProperties(
+            circleColor("#FFFFFF"), circleStrokeColor("#5B3FD6"), circleStrokeWidth(2.2f),
+            circleRadius(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(11, 2.5f), Expression.stop(16, 6f))),
+        ).withProperties(circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP))
+        metroStations.minZoom = 11.5f
+        val metroLabels = SymbolLayer(L_METRO_LABELS, SRC_METRO_STATIONS).withProperties(
+            textField(get("name")), textFont(arrayOf("Noto Sans Bold")), textSize(11.5f), textColor("#3A2A9C"),
+            textHaloColor("#FFFFFF"), textHaloWidth(1.6f), textAnchor(Property.TEXT_ANCHOR_TOP), textOffset(arrayOf(0f, 0.9f)), textOptional(true),
+        )
+        metroLabels.minZoom = 13.2f
+        // Alternative routes: dimmed, tappable lines under the chosen one.
+        val alts = LineLayer(L_ALTS, SRC_ALTS).withProperties(
+            lineColor("#9FB0D0"), lineOpacity(0.75f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
+            lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(10, 4f), Expression.stop(18, 12f))),
+        )
+        val altsCasing = LineLayer(L_ALTS_CASING, SRC_ALTS).withProperties(
+            lineColor("#1A2440"), lineOpacity(0.6f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
+            lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(10, 6.5f), Expression.stop(18, 17f))),
+        )
+        // Famous Bengaluru landmarks: a gold star with its name, on top of the 3D city.
+        val landmarks = SymbolLayer(L_LANDMARKS, SRC_LANDMARKS).withProperties(
+            iconImage(IMG_LANDMARK), iconAllowOverlap(true), iconSize(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(11, 0.55f), Expression.stop(16, 1f))),
+            textField(get("name")), textFont(arrayOf("Noto Sans Bold")), textSize(12.5f), textColor("#FFD37A"),
+            textHaloColor("#2A1A00"), textHaloWidth(1.8f), textAnchor(Property.TEXT_ANCHOR_TOP), textOffset(arrayOf(0f, 1.1f)), textOptional(true),
+        )
+        landmarks.minZoom = 11f
+
         if (labelsAbove != null) {
+            style.addLayerBelow(metroCasing, labelsAbove)
+            style.addLayerAbove(metroLine, L_METRO_CASING)
+            style.addLayerAbove(altsCasing, L_METRO)
+            style.addLayerAbove(alts, L_ALTS_CASING)
             style.addLayerBelow(glow, labelsAbove)
             style.addLayerAbove(casing, L_ROUTE_GLOW)
             style.addLayerAbove(line, L_ROUTE_CASING)
         } else {
+            style.addLayer(metroCasing); style.addLayer(metroLine); style.addLayer(altsCasing); style.addLayer(alts)
             style.addLayer(glow); style.addLayer(casing); style.addLayer(line)
         }
+        style.addLayer(metroStations)
+        style.addLayer(metroLabels)
+        style.addLayer(landmarks)
         style.addLayerAbove(below, L_ROUTE)
         style.addLayerAbove(flyLine, L_BELOW)
         style.addLayer(fly3d)
@@ -345,13 +415,48 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         }
     }
 
-    fun showRoute(plan: RoutePlan, animate: Boolean = true) {
+    /** Namma Metro overlay (lines + stations); hidden when [visible] is false. */
+    fun showMetro(net: MetroNetwork?, visible: Boolean) {
+        metro = net; metroVisible = visible
+        val style = map.style ?: return
+        if (!styleReady) return
+        style.getSourceAs<GeoJsonSource>(SRC_METRO_LINES)?.setGeoJson(FeatureCollection.fromFeatures(
+            net?.lines.orEmpty().flatMap { line ->
+                line.segments.map { seg ->
+                    Feature.fromGeometry(seg.toLineString()).also { it.addStringProperty("colour", line.colour); it.addStringProperty("name", line.name) }
+                }
+            },
+        ))
+        style.getSourceAs<GeoJsonSource>(SRC_METRO_STATIONS)?.setGeoJson(FeatureCollection.fromFeatures(
+            net?.stations.orEmpty().map { st ->
+                Feature.fromGeometry(Point.fromLngLat(st.location.lon, st.location.lat)).also { it.addStringProperty("name", st.name) }
+            },
+        ))
+        val v = if (visible) Property.VISIBLE else Property.NONE
+        listOf(L_METRO_CASING, L_METRO, L_METRO_STATIONS, L_METRO_LABELS).forEach { style.getLayer(it)?.setProperties(visibility(v)) }
+    }
+
+    /** The alternative route under a tap, if any. */
+    fun alternativeAt(screen: android.graphics.PointF): RoutePlan? {
+        if (altPlans.isEmpty()) return null
+        val r = 18f * context.resources.displayMetrics.density
+        val box = android.graphics.RectF(screen.x - r, screen.y - r, screen.x + r, screen.y + r)
+        val f = runCatching { map.queryRenderedFeatures(box, L_ALTS) }.getOrNull()?.firstOrNull() ?: return null
+        val i = runCatching { f.getNumberProperty("i").toInt() }.getOrNull() ?: return null
+        return altPlans.getOrNull(i)
+    }
+
+    fun showRoute(plan: RoutePlan, alternatives: List<RoutePlan> = emptyList(), animate: Boolean = true, fit: Boolean = animate) {
         currentPlan = plan
+        altPlans = alternatives
         val style = map.style ?: return
         if (!styleReady) return
         stopOrbit()
         showDestinationPreview(null)
         val route = plan.route
+        style.getSourceAs<GeoJsonSource>(SRC_ALTS)?.setGeoJson(FeatureCollection.fromFeatures(
+            alternatives.mapIndexed { i, alt -> Feature.fromGeometry(alt.route.geometry.toLineString()).also { it.addNumberProperty("i", i) } },
+        ))
 
         style.getSourceAs<GeoJsonSource>(SRC_FLYOVER_LINE)?.setGeoJson(FeatureCollection.fromFeatures(
             plan.flyovers.filter { it.onRoute }.map { Feature.fromGeometry(it.geometry.toLineString()) },
@@ -375,11 +480,11 @@ class MapController(private val context: Context, val map: MapLibreMap) {
 
         val routeSrc = style.getSourceAs<GeoJsonSource>(SRC_ROUTE) ?: return
         routeAnim?.cancel()
+        if (fit) fitRoute(plan, alternatives)
         if (!animate) {
             routeSrc.setGeoJson(Feature.fromGeometry(route.geometry.toLineString()))
             return
         }
-        fitRoute(plan)
         // Draw the route progressively from start to destination.
         val cum = route.cumulative
         routeAnim = ValueAnimator.ofFloat(0f, 1f).apply {
@@ -397,16 +502,17 @@ class MapController(private val context: Context, val map: MapLibreMap) {
 
     fun clearRoute() {
         currentPlan = null
+        altPlans = emptyList()
         routeAnim?.cancel(); flyAnim?.cancel(); pulseAnim?.cancel()
         val style = map.style ?: return
-        listOf(SRC_ROUTE, SRC_FLYOVER_LINE, SRC_FLYOVER_3D, SRC_BELOW, SRC_POINTS, SRC_FOCUS).forEach {
+        listOf(SRC_ROUTE, SRC_ALTS, SRC_FLYOVER_LINE, SRC_FLYOVER_3D, SRC_BELOW, SRC_POINTS, SRC_FOCUS).forEach {
             style.getSourceAs<GeoJsonSource>(it)?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
         }
     }
 
-    fun fitRoute(plan: RoutePlan, bottomPaddingPx: Int = 900) {
+    fun fitRoute(plan: RoutePlan, alternatives: List<RoutePlan> = emptyList(), bottomPaddingPx: Int = 900) {
         val b = LatLngBounds.Builder()
-        plan.route.geometry.forEach { b.include(LatLng(it.lat, it.lon)) }
+        (listOf(plan) + alternatives).forEach { p -> p.route.geometry.forEach { b.include(LatLng(it.lat, it.lon)) } }
         val bounds = b.build()
         val pos = map.getCameraForLatLngBounds(bounds, intArrayOf(120, 420, 120, bottomPaddingPx)) ?: return
         map.animateCamera(
@@ -448,25 +554,33 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         val cum = route.cumulative
         val total = cum.last()
         var bearing = map.cameraPosition.bearing
+        var zoom = map.cameraPosition.zoom.coerceIn(15.5, 17.2)
+        var tilt = map.cameraPosition.tilt
+        var lastProgress = -1.0
         flyAnim = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = (total / 1000.0 * 4200).toLong().coerceIn(18_000, 75_000)
-            interpolator = LinearInterpolator()
+            // Ease in and out of the drive, constant speed in between.
+            interpolator = android.view.animation.PathInterpolator(0.35f, 0f, 0.65f, 1f)
             addUpdateListener {
                 val d = total * (it.animatedValue as Float)
-                val p = Geo.along(route.geometry, cum, d)
-                val ahead = Geo.along(route.geometry, cum, min(total, d + 160))
-                if (p != ahead) {
-                    val target = Geo.bearing(p, ahead)
-                    var delta = ((target - bearing + 540) % 360) - 180
-                    if (abs(delta) > 0.5) delta *= 0.08
-                    bearing = (bearing + delta + 360) % 360
+                // The camera looks at a point slightly ahead, so turns are anticipated, not chased.
+                val p = Geo.along(route.geometry, cum, min(total, d + 25))
+                val behind = Geo.along(route.geometry, cum, (d - 40).coerceAtLeast(0.0))
+                val ahead = Geo.along(route.geometry, cum, min(total, d + 260))
+                if (behind != ahead) {
+                    val target = Geo.bearing(behind, ahead)
+                    val delta = ((target - bearing + 540) % 360) - 180
+                    bearing = (bearing + delta * 0.05 + 360) % 360
                 }
-                val onFly = plan.flyovers.any { f -> f.onRoute && d in f.startDistance..f.endDistance }
+                val onFly = plan.flyovers.any { f -> f.onRoute && d + 80 in f.startDistance..f.endDistance }
+                // Rise up and tilt further while on a flyover, glide back down after it.
+                zoom += ((if (onFly) 16.4 else 17.0) - zoom) * 0.04
+                tilt += ((if (onFly) 72.0 else 64.0) - tilt) * 0.05
                 map.moveCamera(CameraUpdateFactory.newCameraPosition(
-                    CameraPosition.Builder().target(LatLng(p.lat, p.lon))
-                        .zoom(if (onFly) 16.6 else 17.1).tilt(if (onFly) 70.0 else 64.0).bearing(bearing).build(),
+                    CameraPosition.Builder().target(LatLng(p.lat, p.lon)).zoom(zoom).tilt(tilt).bearing(bearing).build(),
                 ))
-                onProgress(d)
+                // Step highlight updates a few times a second, not every frame.
+                if (abs(d - lastProgress) > 15) { lastProgress = d; onProgress(d) }
             }
             addListener(object : android.animation.AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: android.animation.Animator) { onEnd() }
@@ -587,6 +701,28 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         return bmp
     }
 
+    private fun landmarkStar(): Bitmap {
+        val s = dp(30f).toInt()
+        val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp); val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val cx = s / 2f; val cy = s / 2f
+        p.shader = RadialGradient(cx, cy, s / 2f, Color.argb(150, 255, 196, 64), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        c.drawCircle(cx, cy, s / 2f, p)
+        p.shader = null
+        val star = Path()
+        val outer = s * 0.30f; val inner = s * 0.13f
+        for (i in 0 until 10) {
+            val r = if (i % 2 == 0) outer else inner
+            val a = Math.toRadians((i * 36 - 90).toDouble())
+            val x = cx + (r * Math.cos(a)).toFloat(); val y = cy + (r * Math.sin(a)).toFloat()
+            if (i == 0) star.moveTo(x, y) else star.lineTo(x, y)
+        }
+        star.close()
+        p.color = Color.parseColor("#FFC940"); c.drawPath(star, p)
+        p.style = Paint.Style.STROKE; p.strokeWidth = dp(1.4f); p.color = Color.parseColor("#7A4A00"); c.drawPath(star, p)
+        return bmp
+    }
+
     private fun List<LatLon>.toLineString(): LineString = LineString.fromLngLats(map { Point.fromLngLat(it.lon, it.lat) })
 
     private fun CameraSpec.toPosition() = CameraPosition.Builder()
@@ -612,5 +748,17 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         private const val IMG_DEST = "vm-dest"
         private const val IMG_ORIGIN = "vm-origin"
         private const val IMG_FLYOVER = "vm-flyover"
+        private const val IMG_LANDMARK = "vm-landmark"
+        private const val SRC_ALTS = "vm-alts"
+        private const val SRC_METRO_LINES = "vm-metro-lines"
+        private const val SRC_METRO_STATIONS = "vm-metro-stations"
+        private const val SRC_LANDMARKS = "vm-landmarks"
+        private const val L_ALTS = "vm-alts"
+        private const val L_ALTS_CASING = "vm-alts-casing"
+        private const val L_METRO = "vm-metro"
+        private const val L_METRO_CASING = "vm-metro-casing"
+        private const val L_METRO_STATIONS = "vm-metro-stations"
+        private const val L_METRO_LABELS = "vm-metro-labels"
+        private const val L_LANDMARKS = "vm-landmarks"
     }
 }

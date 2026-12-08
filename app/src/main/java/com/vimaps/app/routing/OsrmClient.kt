@@ -17,18 +17,21 @@ class OsrmClient(
     private val http: OkHttpClient = defaultHttp,
     private val baseUrl: String = "https://router.project-osrm.org",
 ) {
-    fun route(from: LatLon, to: LatLon): Route {
+    fun route(from: LatLon, to: LatLon): Route = routes(from, to, alternatives = false).first()
+
+    /** The best route first, then up to two alternatives OSRM found. */
+    fun routes(from: LatLon, to: LatLon, alternatives: Boolean = true): List<Route> {
         val url = String.format(
             Locale.US,
-            "%s/route/v1/driving/%.6f,%.6f;%.6f,%.6f?steps=true&overview=full&geometries=geojson&annotations=nodes",
-            baseUrl, from.lon, from.lat, to.lon, to.lat,
+            "%s/route/v1/driving/%.6f,%.6f;%.6f,%.6f?steps=true&overview=full&geometries=geojson&annotations=nodes&alternatives=%s",
+            baseUrl, from.lon, from.lat, to.lon, to.lat, if (alternatives) "3" else "false",
         )
         val body = http.newCall(Request.Builder().url(url).header("User-Agent", USER_AGENT).build())
             .execute().use { resp ->
                 if (!resp.isSuccessful) throw IOException("Routing server returned HTTP ${resp.code}")
                 resp.body?.string() ?: throw IOException("Empty routing response")
             }
-        return parse(body)
+        return parseAll(body)
     }
 
     companion object {
@@ -39,12 +42,19 @@ class OsrmClient(
             .readTimeout(45, TimeUnit.SECONDS)
             .build()
 
-        fun parse(json: String): Route {
+        fun parse(json: String): Route = parseAll(json).first()
+
+        fun parseAll(json: String): List<Route> {
             val root = JSONObject(json)
             if (root.optString("code") != "Ok") {
                 throw IOException(root.optString("message", "No route found"))
             }
-            val r = root.getJSONArray("routes").getJSONObject(0)
+            val arr = root.getJSONArray("routes")
+            if (arr.length() == 0) throw IOException("No route found")
+            return (0 until arr.length()).map { parseRoute(arr.getJSONObject(it)) }
+        }
+
+        private fun parseRoute(r: JSONObject): Route {
             val coords = r.getJSONObject("geometry").getJSONArray("coordinates")
             val geometry = (0 until coords.length()).map {
                 val c = coords.getJSONArray(it)

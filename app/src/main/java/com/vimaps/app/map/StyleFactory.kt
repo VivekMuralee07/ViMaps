@@ -27,7 +27,7 @@ object StyleFactory {
 
     const val FLYOVER_AMBER = "#FFB020"
 
-    fun build(baseStyleJson: String, mode: MapMode): String {
+    fun build(baseStyleJson: String, mode: MapMode, kannada: Boolean = false): String {
         val style = JSONObject(baseStyleJson)
         style.put("name", "ViMaps ${mode.label}")
         val sources = style.getJSONObject("sources")
@@ -54,6 +54,7 @@ object StyleFactory {
                 MapMode.CITY_3D -> city(layer, id)
                 MapMode.NIGHT_3D -> night(layer, id)
             }
+            if (keep && kannada) kannadaLabels(layer)
             if (keep) out.put(layer)
             if (id == "background" && mode == MapMode.PHOTO_3D) {
                 out.put(
@@ -73,6 +74,7 @@ object StyleFactory {
             }
         }
         style.put("layers", out)
+        if (kannada) style.put("font-faces", kannadaFontFaces())
         style.put("light", light(mode))
         return style.toString()
     }
@@ -178,6 +180,37 @@ object StyleFactory {
     }
 
     // ----------------------------------------------------------------- shared
+
+    /**
+     * Kannada map labels: the OSM `name:kn` tag where mappers added one, else the local name.
+     * Road shields (route numbers) are left alone.
+     */
+    /**
+     * Kannada is a complex script: MapLibre shapes it with HarfBuzz from real font files,
+     * bundled in the app (the glyph server only has pre-rendered Latin glyphs).
+     */
+    fun kannadaFontFaces(): JSONObject {
+        fun face(file: String) = JSONArray().put(
+            JSONObject().put("url", "asset://fonts/$file").put("unicode-range", JSONArray().put("U+0C80-0CFF")),
+        )
+        return JSONObject()
+            .put("Noto Sans Regular", face("NotoSansKannada-Regular.ttf"))
+            .put("Noto Sans Italic", face("NotoSansKannada-Regular.ttf"))
+            .put("Noto Sans Bold", face("NotoSansKannada-Bold.ttf"))
+    }
+
+    private fun kannadaLabels(layer: JSONObject) {
+        val layout = layer.optJSONObject("layout") ?: return
+        val tf = layout.opt("text-field")?.toString() ?: return
+        if (!tf.contains("name")) return
+        layout.put(
+            "text-field",
+            JSONArray().put("coalesce")
+                .put(JSONArray().put("get").put("name:kn"))
+                .put(JSONArray().put("get").put("name"))
+                .put(JSONArray().put("get").put("name:latin")),
+        )
+    }
 
     /** Flyovers/bridges: amber with a warm glow so every elevated road is obvious. */
     private fun styleBridge(layer: JSONObject, id: String, glowOpacity: Double) {
