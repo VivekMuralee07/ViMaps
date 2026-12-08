@@ -1,2 +1,95 @@
 # ViMaps
-Personal map with 3D features.
+
+A personal Android map app in Kotlin that shows Bengaluru in 3D, with detailed directions and clear flyover guidance.
+It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) and costs nothing to run: every map, imagery, routing and search service it uses is free and needs no API key.
+
+| Splash | Opening: Photo 3D | City 3D | Night 3D | Route with flyover | Tapped place |
+|---|---|---|---|---|---|
+| ![](docs/screenshots/0_splash.png) | ![](docs/screenshots/1_opening_photo_3d.png) | ![](docs/screenshots/2_opening_city_3d.png) | ![](docs/screenshots/3_opening_night_3d.png) | ![](docs/screenshots/4_route_flyover.png) | ![](docs/screenshots/5_tapped_place.png) |
+
+## Features
+
+**3D city view, starting with Bengaluru**
+- **Photo 3D** (the default) lays free aerial imagery under 3D buildings that are shaded by height.
+- **City 3D** is a clean daytime look; **Night 3D** is a dark look with glowing buildings.
+- Every flyover and bridge in the city is outlined in amber in all three looks.
+- The app opens with a camera sweep onto Vidhana Soudha and Cubbon Park, then slowly circles the view until you touch the map.
+
+**Tap and search**
+- Tap any shop, bus stop, park, road or building on the map to open its card with a Directions button. The address is filled in from Nominatim a moment later.
+- Search shows instant results from landmarks and from places already loaded on the map. Online results then come from Photon, or from Nominatim if Photon is down or finds nothing.
+
+**Detailed directions (no traffic data)**
+- Each step names the road and its NH/SH number and says how long you stay on it, in distance and time.
+- Steps also give lane advice from the router's lane data, the signboards to follow, nearby landmarks ("This is at Silk Board Junction") and the side of the road your destination is on.
+- A sample of real output is in [docs/sample-directions-silkboard-to-electronic-city.md](docs/sample-directions-silkboard-to-electronic-city.md).
+
+**Flyover guidance**
+- **"Take the flyover"** steps (amber) say which lanes to use, warn you not to drift onto the service road, give the flyover's length and say where you come down.
+- **"Stay BELOW"** steps (pink) appear when a flyover starts on your route but your route stays at ground level. This is the most common wrong turn in Bengaluru.
+- On the map, flyovers you take are drawn as a raised amber deck; flyovers you stay under are drawn as a dashed pink line.
+- While driving, the instruction banner turns amber and shows "ON FLYOVER · STAY IN LANE".
+
+**Animation and design**
+- Animated splash: a skyline rises, the pin drops in with a bounce and a flyover arc draws itself.
+- Frosted-glass controls, sheets that slide in, and a route line that draws itself with a gradient and a glow.
+- Tapping a step flies the camera to it and pulses a ring around the spot.
+- **3D preview** flies a low chase camera along the whole route, lifting the camera higher on flyovers.
+- **Drive mode** follows your GPS position, speaks directions in Indian English using the phone's built-in voice (works offline), and reroutes when you leave the route.
+
+## Install
+
+1. Build the APK (see below), or use one from the `dist/` folder of a local build. `ViMaps-1.0.0-arm64.apk` fits almost every phone from the last six years.
+2. Copy the APK to your phone, open it, and allow "Install unknown apps" for your file manager.
+3. Allow location access so the app can show where you are and run Drive mode.
+
+## Build
+
+Requirements: JDK 17 or newer and the Android SDK (platform 35).
+
+```bash
+./gradlew :app:assembleRelease      # APKs: app/build/outputs/apk/release/
+./gradlew :app:testDebugUnitTest    # routing, flyover and style tests on real Bengaluru data
+```
+
+The release build is signed with the debug key, which is fine for personal sideloading.
+
+### Regenerating the screenshots
+
+The MapLibre native GL map can't render inside the JVM screenshot tool. So the screenshots are made in three steps:
+1. The unit tests write the app's generated style JSON to `app/build/vimaps-preview/`.
+2. `tools/screenshots/render_map.js` renders those exact styles with MapLibre GL JS (the web version of MapLibre, which uses the same style format) in headless Chromium.
+3. [Paparazzi](https://github.com/cashapp/paparazzi) draws the real Compose UI on top of those map images.
+
+```bash
+./gradlew :app:testDebugUnitTest
+(cd tools/screenshots && npm install && node render_map.js ../../app/build/vimaps-preview)
+./gradlew :app:recordPaparazziDebug   # images in app/src/test/snapshots/images/
+```
+
+## How it works
+
+| Piece | Source (all free, no key) | Code |
+|---|---|---|
+| Map rendering | MapLibre Native Android 13.8 | `map/MapController.kt` |
+| Vector map (roads, buildings with heights) | [OpenFreeMap](https://openfreemap.org) (OpenStreetMap data) | `map/StyleFactory.kt` |
+| Aerial imagery | Esri World Imagery | `map/StyleFactory.kt` |
+| Routing | Public [OSRM](https://project-osrm.org) demo server | `routing/OsrmClient.kt` |
+| Flyover detection | [Overpass API](https://overpass-api.de), with fallbacks (see below) | `routing/FlyoverDetector.kt` |
+| Directions text | ViMaps | `routing/RouteNarrator.kt` |
+| Search | [Photon](https://photon.komoot.io) while typing; [Nominatim](https://nominatim.openstreetmap.org) on the Search key or when Photon is unreachable; plus a built-in landmark list. All limited to Bengaluru | `routing/Geocoder.kt`, `data/Bengaluru.kt` |
+| Voice | Android text-to-speech | `LocationTracker.kt` |
+
+### Flyover detection
+
+1. The router returns the OpenStreetMap node ID of every point on the route. ViMaps asks Overpass which bridge roads contain those nodes; that gives the exact stretches where you are on a flyover. The same query also finds flyovers within 28 m of the route that it does not climb, which become "Stay BELOW" steps.
+2. If Overpass can't be reached, ViMaps uses the bridge lines in the map's own vector tiles (`brunnel=bridge`) instead, joins pieces that the tiles cut apart, and matches them to the route by shape.
+3. As a last resort, roads named "… Flyover" or "… Elevated …" are treated as flyovers.
+
+Bridges shorter than 140 m are ignored, because they are usually small bridges over storm drains rather than flyovers.
+
+## Limitations
+
+- **3D style:** "Photorealistic" here means real aerial photos combined with 3D building shapes from OpenStreetMap. It is not Google-Earth-style 3D models of every building. True 3D meshes (Google Photorealistic 3D Tiles) need a billed Google Cloud key, and MapLibre Native can't display them.
+- **Building heights:** these come from OpenStreetMap. Buildings without a height tag appear as low boxes.
+- **Fair use and attribution:** the public OSRM, Overpass and Photon servers are shared community services with fair-use limits. They are fine for personal use but not for heavy traffic. The imagery is © Esri, Maxar and Earthstar Geographics, and the map data is © OpenStreetMap contributors. The app shows this attribution on the map.

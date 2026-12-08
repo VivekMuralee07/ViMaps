@@ -1,0 +1,56 @@
+package com.vimaps.app.routing
+
+import com.vimaps.app.data.LatLon
+
+/** Live progress along a [RoutePlan]: which instruction is next and how far away it is. */
+class Navigator(private val plan: RoutePlan) {
+    private var lastIndex = 0
+    private val announced = HashMap<Int, Int>() // guidance index -> stage spoken (1 = early, 2 = now)
+
+    data class Progress(
+        val travelled: Double,
+        val remaining: Double,
+        val offRouteBy: Double,
+        val nextIndex: Int,
+        val distanceToNext: Double,
+        val onFlyover: Boolean,
+        /** Something to say right now, if any. */
+        val speak: String?,
+    )
+
+    fun update(p: LatLon): Progress {
+        val route = plan.route
+        val cum = route.cumulative
+        // Search near the last known position first so loops and flyover twins don't confuse us.
+        val windowFrom = (lastIndex - 5).coerceAtLeast(0)
+        val windowTo = (lastIndex + 400).coerceAtMost(route.geometry.size - 1)
+        var snap = Geo.snap(p, route.geometry, windowFrom, windowTo)
+        if (snap.distance > 60) snap = Geo.snap(p, route.geometry)
+        lastIndex = snap.index
+        val travelled = cum[snap.index] + (cum[(snap.index + 1).coerceAtMost(cum.size - 1)] - cum[snap.index]) * snap.fraction
+
+        val items = plan.guidance
+        val next = items.indexOfFirst { it.atDistance > travelled + 5 }.let { if (it == -1) items.lastIndex else it }
+        val dist = (items[next].atDistance - travelled).coerceAtLeast(0.0)
+        val item = items[next]
+
+        val early = if (item.kind == GuidanceKind.FLYOVER_UP || item.kind == GuidanceKind.STAY_BELOW) 600.0 else 400.0
+        val stage = when {
+            dist < 80 -> 2
+            dist < early -> 1
+            else -> 0
+        }
+        var speak: String? = null
+        if (stage > (announced[next] ?: 0)) {
+            announced[next] = stage
+            speak = if (stage == 1) "In ${spokenDistance(dist)}, ${item.spoken.replaceFirstChar { it.lowercase() }}" else item.spoken
+        }
+        val onFly = plan.flyovers.any { it.onRoute && travelled in it.startDistance..it.endDistance }
+        return Progress(travelled, (route.distance - travelled).coerceAtLeast(0.0), snap.distance, next, dist, onFly, speak)
+    }
+
+    private fun spokenDistance(m: Double) = when {
+        m >= 1000 -> String.format(java.util.Locale.US, "%.1f kilometres", m / 1000)
+        else -> "${(m / 50).toInt() * 50} metres"
+    }
+}
