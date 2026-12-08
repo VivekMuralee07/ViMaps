@@ -155,6 +155,27 @@ class ScreenshotTest {
             UiState(showSplash = false, sheet = Sheet.NAVIGATING, plan = plan, selectedPlace = ecity, arrivedAt = "Electronic City"))
     }
 
+    @Test fun metroDirections() {
+        val from = Bengaluru.places.first { it.name == "Vidhana Soudha" }
+        val to = Bengaluru.places.first { it.name == "Lalbagh Botanical Garden" }
+        val trip = com.vimaps.app.routing.MetroRouter(TestMetro.network).plan(from.location, from.name, to.location, to.name)
+        shot(
+            "13_metro_directions", "city_3d",
+            UiState(showSplash = false, mode = MapMode.CITY_3D, sheet = Sheet.ROUTE, selectedPlace = to, origin = from,
+                travelMode = com.vimaps.app.routing.TravelMode.METRO, trip = trip, selectedLeg = 1),
+        )
+    }
+
+    @Test fun previewFullScreen() {
+        val plan = flyoverPlan()
+        val i = plan.guidance.indexOfFirst { it.kind == GuidanceKind.FLYOVER_UP }
+        shot(
+            "14_3d_preview_full_screen", "photo_3d",
+            UiState(showSplash = false, sheet = Sheet.ROUTE, plan = plan, selectedPlace = ecity, origin = silk,
+                flyThroughAt = plan.guidance[i].atDistance + 300, selectedGuidance = i),
+        )
+    }
+
     @Test fun settingsAndOffline() = shot(
         "12_settings_offline", "night_3d",
         UiState(

@@ -78,6 +78,12 @@ data class UiState(
     val following: Boolean = true,
     /** Destination name once the trip is finished: shows the arrival card. */
     val arrivedAt: String? = null,
+    /** Drive or Metro directions. */
+    val travelMode: com.vimaps.app.routing.TravelMode = com.vimaps.app.routing.TravelMode.DRIVE,
+    val trip: com.vimaps.app.routing.MetroTrip? = null,
+    /** Why there's no metro trip (data still loading, unreachable...). */
+    val tripMessage: String? = null,
+    val selectedLeg: Int? = null,
 ) {
     /** What the From field shows: the chosen start, your GPS position, or the fallback start. */
     val originLabel: String
@@ -149,4 +155,8 @@ interface MapActions {
     fun onOfflineDelete() {}
 
     fun onArrivalDone() {}
+
+    // Metro directions
+    fun onTravelMode(mode: com.vimaps.app.routing.TravelMode) {}
+    fun onTripLegTap(index: Int) {}
 }

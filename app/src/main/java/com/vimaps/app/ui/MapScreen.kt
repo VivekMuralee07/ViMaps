@@ -74,6 +74,15 @@ import com.vimaps.app.data.RoutePreference
 import com.vimaps.app.map.OfflinePhase
 import com.vimaps.app.map.OfflineStatus
 import com.vimaps.app.routing.RoutePlan
+import com.vimaps.app.routing.TravelMode
+import com.vimaps.app.routing.TripLeg
+import com.vimaps.app.routing.TripLegKind
+import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.LocalTaxi
+import androidx.compose.material.icons.filled.SyncAlt
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.vimaps.app.routing.flyoverCount
 import com.vimaps.app.routing.flyoverMeters
 import androidx.compose.material3.Icon
@@ -137,11 +146,22 @@ fun MapScreen(
         view.keepScreenOn = navigating
         onDispose { view.keepScreenOn = false }
     }
+    // The 3D preview plays full screen: status and navigation bars are hidden while it runs.
+    val previewing = state.flyThroughAt != null
+    DisposableEffect(previewing) {
+        val window = (view.context as? android.app.Activity)?.window
+        val bars = window?.let { WindowCompat.getInsetsController(it, view) }
+        if (previewing) {
+            bars?.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            bars?.hide(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose { bars?.show(WindowInsetsCompat.Type.systemBars()) }
+    }
     Box(Modifier.fillMaxSize().background(VM.Night)) {
         mapContent()
 
         // Gentle vignettes keep floating UI readable over bright aerial imagery.
-        Box(
+        if (!previewing) Box(
             Modifier.fillMaxWidth().height(220.dp)
                 .background(Brush.verticalGradient(listOf(Color(0xB3070B1A), Color.Transparent))),
         )
@@ -163,7 +183,7 @@ fun MapScreen(
             ) { top ->
                 when (top) {
                     2 -> NavBanner(state)
-                    1 -> FlyThroughHud(state, actions)
+                    1 -> Spacer(Modifier.height(1.dp))
                     else -> Column {
                         if (state.sheet == Sheet.ROUTE || state.searchTarget == SearchTarget.ORIGIN) RouteFields(state, actions)
                         else SearchBar(state, actions)
@@ -186,7 +206,7 @@ fun MapScreen(
         }
 
         // ------------------------------------------------------- right rail
-        if (!state.searchActive) {
+        if (!state.searchActive && !previewing) {
             Column(
                 Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(end = 14.dp, top = 196.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -205,7 +225,7 @@ fun MapScreen(
         // ------------------------------------------------------------ bottom
         Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) {
             AnimatedContent(
-                targetState = state.sheet,
+                targetState = if (previewing) "preview" else state.sheet,
                 transitionSpec = {
                     (slideInVertically(tween(420)) { it } + fadeIn(tween(300))) togetherWith
                         (slideOutVertically(tween(300)) { it } + fadeOut(tween(200)))
@@ -213,6 +233,7 @@ fun MapScreen(
                 label = "sheet",
             ) { sheet ->
                 when (sheet) {
+                    "preview" -> FlyThroughHud(state, actions)
                     Sheet.NONE -> if (!state.searchActive && !state.showAbout) ExploreDeck(actions) else Spacer(Modifier.height(1.dp))
                     Sheet.PLACE -> state.selectedPlace?.let { PlaceCard(it, state, actions) }
                     Sheet.ROUTE -> RouteSheet(state, actions)
@@ -653,6 +674,12 @@ private fun RouteSheet(state: UiState, actions: MapActions) {
                 CloseButton(actions::onCloseSheet)
             }
             Spacer(Modifier.height(10.dp))
+            TravelModeTabs(state.travelMode, actions)
+            Spacer(Modifier.height(10.dp))
+            if (state.travelMode == TravelMode.METRO) {
+                MetroTripContent(state, actions)
+                return@Column
+            }
             if (state.routing || plan == null) {
                 val p = pulse(900)
                 Text(
@@ -716,6 +743,106 @@ private fun RouteSheet(state: UiState, actions: MapActions) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TravelModeTabs(mode: TravelMode, actions: MapActions) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(VM.GlassLight).padding(3.dp)) {
+        TravelMode.entries.forEach { m ->
+            val on = m == mode
+            Row(
+                Modifier.weight(1f).clip(RoundedCornerShape(15.dp)).then(if (on) Modifier.background(VM.Accent) else Modifier)
+                    .clickable { actions.onTravelMode(m) }.padding(vertical = 9.dp),
+                horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(if (m == TravelMode.DRIVE) Icons.Filled.DirectionsCar else Icons.Filled.DirectionsSubway, null,
+                    tint = if (on) VM.Night else VM.TextDim, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(m.label, color = if (on) VM.Night else VM.TextDim, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}
+
+/** Metro option: walk → ride → change → ride → walk, with approximate times. */
+@Composable
+private fun MetroTripContent(state: UiState, actions: MapActions) {
+    val trip = state.trip
+    if (trip == null) {
+        val p = pulse(900)
+        Text(
+            state.tripMessage ?: "Planning the metro route…",
+            color = if (state.tripMessage?.startsWith("Loading") != false) VM.Text.copy(alpha = 0.5f + 0.5f * p) else VM.TextDim,
+            style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 18.dp),
+        )
+        return
+    }
+    Row(verticalAlignment = Alignment.Bottom) {
+        Text("≈ " + Geo.formatDuration(trip.minutes * 60), style = MaterialTheme.typography.displaySmall.copy(brush = VM.Accent))
+    }
+    Text(trip.summary, color = VM.TextDim, style = MaterialTheme.typography.bodySmall)
+    Spacer(Modifier.height(8.dp))
+    // Coloured strip: one segment per leg, sized by time.
+    Row(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)) {
+        trip.legs.forEach { leg ->
+            Box(Modifier.weight(leg.minutes.coerceAtLeast(0.5).toFloat()).height(8.dp).background(legColor(leg)))
+        }
+    }
+    Spacer(Modifier.height(10.dp))
+    val listState = rememberLazyListState()
+    LazyColumn(
+        Modifier.heightIn(max = if (state.stepsExpanded) 430.dp else 300.dp),
+        state = listState, verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 4.dp),
+    ) {
+        itemsIndexed(trip.legs) { i, leg -> TripLegCard(leg, i == state.selectedLeg) { actions.onTripLegTap(i) } }
+        item {
+            Text(
+                "Times are estimates from typical metro speeds (no live timetable). Metro data © OpenStreetMap contributors.",
+                color = VM.TextFaint, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+    }
+}
+
+private fun legColor(leg: TripLeg): Color = when (leg.kind) {
+    TripLegKind.RIDE -> runCatching { Color(android.graphics.Color.parseColor(leg.lineColour)) }.getOrDefault(VM.Violet)
+    TripLegKind.AUTO -> VM.Amber
+    TripLegKind.CHANGE -> Color(0xFF9FB0D0)
+    TripLegKind.WALK -> Color(0xFFE8F0FF)
+}
+
+@Composable
+private fun TripLegCard(leg: TripLeg, selected: Boolean, onClick: () -> Unit) {
+    val c = legColor(leg)
+    val shape = RoundedCornerShape(18.dp)
+    Row(
+        Modifier.fillMaxWidth().clip(shape)
+            .background(Brush.linearGradient(listOf(c.copy(alpha = if (selected) 0.30f else 0.16f), Color(0x08FFFFFF))))
+            .border(if (selected) 1.5.dp else 1.dp, if (selected) c else c.copy(alpha = 0.35f), shape)
+            .clickable(onClick = onClick).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(c), contentAlignment = Alignment.Center) {
+            Icon(
+                when (leg.kind) {
+                    TripLegKind.WALK -> Icons.AutoMirrored.Filled.DirectionsWalk
+                    TripLegKind.AUTO -> Icons.Filled.LocalTaxi
+                    TripLegKind.RIDE -> Icons.Filled.DirectionsSubway
+                    TripLegKind.CHANGE -> Icons.Filled.SyncAlt
+                },
+                null, tint = VM.Night, modifier = Modifier.size(22.dp),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            if (leg.kind == TripLegKind.RIDE && leg.lineName != null) Pill(leg.lineName.uppercase(), Brush.linearGradient(listOf(c, c)), VM.Night)
+            if (leg.kind == TripLegKind.RIDE) Spacer(Modifier.height(4.dp))
+            Text(leg.title, color = VM.Text, style = MaterialTheme.typography.titleSmall)
+            Text(leg.detail, color = VM.TextDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp))
+        }
+        Spacer(Modifier.width(8.dp))
+        Text("${kotlin.math.ceil(leg.minutes).toInt()} min", color = VM.TextDim, style = MaterialTheme.typography.labelMedium)
     }
 }
 
@@ -812,7 +939,7 @@ private fun FlyThroughHud(state: UiState, actions: MapActions) {
     val plan = state.plan ?: return
     val at = state.flyThroughAt ?: 0.0
     val g = plan.guidance.getOrNull(state.selectedGuidance ?: 0)
-    Glass(Modifier.padding(horizontal = 14.dp).fillMaxWidth(), brush = VM.SheetBrush) {
+    Glass(Modifier.padding(horizontal = 14.dp).padding(bottom = 14.dp).fillMaxWidth(), brush = VM.SheetBrush) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Pill("3D ROUTE PREVIEW", VM.Accent)

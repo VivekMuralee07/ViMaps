@@ -170,3 +170,58 @@ class FeaturesTest {
         assertFalse(JSONObject(StyleFactory.build(res("liberty_style.json"), MapMode.CITY_3D)).has("font-faces"))
     }
 }
+
+class MetroRouterTest {
+    private val router = com.vimaps.app.routing.MetroRouter(TestMetro.network)
+    private val kinds = { t: com.vimaps.app.routing.MetroTrip -> t.legs.map { it.kind.name } }
+
+    @Test
+    fun vidhanaSoudhaToLalbaghChangesAtMajestic() {
+        val t = router.plan(LatLon(12.9796, 77.5906), "Vidhana Soudha", LatLon(12.9507, 77.5848), "Lalbagh Botanical Garden")!!
+        assertEquals(listOf("WALK", "RIDE", "CHANGE", "RIDE", "WALK"), kinds(t))
+        val ride1 = t.legs[1]
+        assertEquals("Purple Line", ride1.lineName)
+        assertTrue(ride1.title.endsWith("Krantivira Sangolli Rayanna Railway Station"))
+        assertTrue(t.legs[2].title.contains("Majestic"))
+        assertEquals("Green Line towards Rashtreeya Vidyalaya Road", t.legs[3].title)
+        assertTrue(t.legs[3].detail.contains("get off at Lalbagh"))
+        assertEquals(1, t.changes)
+        assertTrue("about 30 min, was ${t.minutes}", t.minutes in 20.0..45.0)
+    }
+
+    @Test
+    fun mgRoadToElectronicCityUsesThreeLines() {
+        val t = router.plan(LatLon(12.9755, 77.6066), "MG Road", LatLon(12.8452, 77.6602), "Electronic City")!!
+        assertEquals(listOf("Purple Line", "Green Line", "Yellow Line"), t.legs.mapNotNull { it.lineName.takeIf { _ -> it.kind.name == "RIDE" } })
+        assertEquals(2, t.changes)
+    }
+
+    @Test
+    fun farFromStationsMeansAutoAndShortTripsMeanWalking() {
+        val far = router.plan(LatLon(13.0450, 77.6200), "Manyata Tech Park", LatLon(12.9755, 77.6066), "MG Road")!!
+        assertEquals("AUTO", far.legs.first().kind.name)
+        val near = router.plan(LatLon(12.9763, 77.5929), "Cubbon Park", LatLon(12.9796, 77.5906), "Vidhana Soudha")!!
+        assertEquals(listOf("WALK"), kinds(near))
+        assertFalse(near.usesMetro)
+    }
+
+    @Test
+    fun parsesStopOrderFromRelations() {
+        val json = """
+            {"elements":[
+              {"type":"relation","id":1,"tags":{"name":"Green Line","colour":"#22A852"},"members":[
+                {"type":"node","ref":11,"role":"stop","lat":12.9757,"lon":77.5727},
+                {"type":"node","ref":12,"role":"stop","lat":12.9668,"lon":77.5747},
+                {"type":"node","ref":13,"role":"stop_exit_only","lat":12.9615,"lon":77.5745},
+                {"type":"way","ref":99,"role":"","geometry":[{"lat":12.9757,"lon":77.5727},{"lat":12.9615,"lon":77.5745}]}]},
+              {"type":"node","id":11,"lat":12.9757,"lon":77.5727,"tags":{"name":"Nadaprabhu Kempegowda Station, Majestic","railway":"stop"}},
+              {"type":"node","id":12,"lat":12.9668,"lon":77.5747,"tags":{"name":"Chickpete Metro Station"}},
+              {"type":"node","id":13,"lat":12.9615,"lon":77.5745,"tags":{"public_transport":"stop_position"}},
+              {"type":"way","id":50,"tags":{"railway":"station","name":"Krishna Rajendra Market"},
+               "geometry":[{"lat":12.9613,"lon":77.5743},{"lat":12.9617,"lon":77.5747}]}
+            ]}
+        """.trimIndent()
+        val net = MetroRepository.parse(json)
+        assertEquals(listOf("Nadaprabhu Kempegowda Station, Majestic", "Chickpete", "Krishna Rajendra Market"), net.lines.single().stops.map { it.name })
+    }
+}
