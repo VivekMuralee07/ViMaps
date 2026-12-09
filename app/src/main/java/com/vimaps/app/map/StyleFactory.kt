@@ -135,7 +135,7 @@ object StyleFactory {
             id == "building" -> paint.put("fill-color", "#DCE1EA")
             id == "building-3d" -> styleBuildings(
                 layer,
-                stops = listOf(0 to "#E4E8F0", 20 to "#D3DAE8", 50 to "#B9C5DE", 100 to "#9BAED6", 180 to "#7E95CC"),
+                stops = listOf(0 to "#E9E7E2", 20 to "#DEDDD9", 50 to "#CFD1D6", 100 to "#BCC2CF", 180 to "#A7B1C5"),
                 opacity = 0.95,
             )
             type == "symbol" && id.startsWith("label_") -> styleLabels(layer, "#1E2A44", "#FFFFFF", 1.4)
@@ -222,7 +222,8 @@ object StyleFactory {
             paint.put("line-blur", 2.0)
         } else {
             paint.put("line-color", FLYOVER_AMBER)
-            paint.put("line-opacity", glowOpacity)
+            // Close in, the 3D deck takes over; the line underneath fades to a shadow.
+            paint.put("line-opacity", zoomInterp(14.5, glowOpacity, 16.0, 0.35 * glowOpacity))
         }
     }
 
@@ -234,13 +235,16 @@ object StyleFactory {
         paint.put("fill-extrusion-color", color)
         paint.put("fill-extrusion-opacity", opacity)
         paint.put("fill-extrusion-vertical-gradient", true)
-        // Buildings rise out of the ground as you zoom in (subtle "grow" animation).
-        paint.put(
-            "fill-extrusion-height",
-            JSONArray().put("interpolate").put(JSONArray().put("linear")).put(JSONArray().put("zoom"))
-                .put(13.5).put(0)
-                .put(15.2).put(JSONArray().put("coalesce").put(JSONArray().put("get").put("render_height")).put(0)),
-        )
+        // Real shapes: OSM "building:part" pieces (towers, podiums, stepped floors) are drawn
+        // each with its own height and base, and the plain outline they sit in is hidden
+        // (hide_3d), so a tower on a podium looks like one instead of a single box.
+        layer.put("filter", JSONArray().put("!").put(JSONArray().put("has").put("hide_3d")))
+        // Buildings rise out of the ground as you zoom in, reaching true height by zoom 14.6.
+        fun grow(prop: String) = JSONArray().put("interpolate").put(JSONArray().put("linear")).put(JSONArray().put("zoom"))
+            .put(13.5).put(0)
+            .put(14.6).put(JSONArray().put("coalesce").put(JSONArray().put("get").put(prop)).put(0))
+        paint.put("fill-extrusion-height", grow("render_height"))
+        paint.put("fill-extrusion-base", grow("render_min_height"))
         layer.put("minzoom", 13.5)
     }
 

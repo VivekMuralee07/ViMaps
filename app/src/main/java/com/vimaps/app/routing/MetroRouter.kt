@@ -33,6 +33,8 @@ data class TripLeg(
     /** Timetabled departure and arrival for metro rides, seconds after midnight (IST). */
     val departAt: Int? = null,
     val arriveAt: Int? = null,
+    /** Where each stop in [stopNames] is, for drawing the stations along a ride. */
+    val stopLocations: List<LatLon> = emptyList(),
 )
 
 data class MetroTrip(
@@ -197,6 +199,7 @@ class MetroRouter(net: MetroNetwork, buses: List<MetroLine> = emptyList()) {
                     st(a).location, st(b).location, if (bus) dist * BUS_DETOUR else dist,
                     path.zipWithNext { p, q -> rideMinutes(a, Geo.distance(p, q)) }.sum(), path,
                     line.name, line.colour, n, range.map { line.stops[it].name }, line.mode,
+                    stopLocations = path,
                 )
             }
             if (j + 1 < chain.size) {

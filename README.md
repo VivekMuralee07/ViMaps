@@ -7,9 +7,9 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 |---|---|---|---|---|---|---|---|---|
 | ![](docs/screenshots/0_splash.png) | ![](docs/screenshots/1_opening_photo_3d.png) | ![](docs/screenshots/2_opening_city_3d.png) | ![](docs/screenshots/3_opening_night_3d.png) | ![](docs/screenshots/20_layers_picker.png) | ![](docs/screenshots/24_nearest_metro_open.png) | ![](docs/screenshots/4_route_flyover.png) | ![](docs/screenshots/5_tapped_place.png) | ![](docs/screenshots/21_place_card_city.png) |
 
-| Route options | Walking route | Metro directions | Next trains at a station | Food nearby | Petrol & more nearby | Metro navigation | Full-screen 3D preview | Saved places | Driving: lanes, speed, camera | Arrived | Settings & offline map | Trip history |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| ![](docs/screenshots/8_route_options.png) | ![](docs/screenshots/23_walk_route.png) | ![](docs/screenshots/13_metro_directions.png) | ![](docs/screenshots/17_station_next_trains.png) | ![](docs/screenshots/18_food_nearby.png) | ![](docs/screenshots/19_nearby_petrol.png) | ![](docs/screenshots/15_metro_navigating.png) | ![](docs/screenshots/14_3d_preview_full_screen.png) | ![](docs/screenshots/9_saved_places.png) | ![](docs/screenshots/10_navigating.png) | ![](docs/screenshots/11_arrived.png) | ![](docs/screenshots/12_settings_offline.png) | ![](docs/screenshots/16_trip_history.png) |
+| Route options | Walking route | Metro directions | Stops in between | 3D flyovers (Silk Board) | Next trains at a station | Food nearby | Petrol & more nearby | Metro navigation | Full-screen 3D preview | Saved places | Driving: lanes, speed, camera | Arrived | Settings & offline map | Trip history |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| ![](docs/screenshots/8_route_options.png) | ![](docs/screenshots/23_walk_route.png) | ![](docs/screenshots/13_metro_directions.png) | ![](docs/screenshots/25_metro_stops.png) | ![](docs/screenshots/flyovers_3d.png) | ![](docs/screenshots/17_station_next_trains.png) | ![](docs/screenshots/18_food_nearby.png) | ![](docs/screenshots/19_nearby_petrol.png) | ![](docs/screenshots/15_metro_navigating.png) | ![](docs/screenshots/14_3d_preview_full_screen.png) | ![](docs/screenshots/9_saved_places.png) | ![](docs/screenshots/10_navigating.png) | ![](docs/screenshots/11_arrived.png) | ![](docs/screenshots/12_settings_offline.png) | ![](docs/screenshots/16_trip_history.png) |
 
 ## Features
 
@@ -57,6 +57,11 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 - If no station is within about 1.5 km, it suggests an auto or cab for that part instead. For short trips it says walking is quicker.
 - Each step can be tapped to show it on the map. Rides are drawn in the line's colour, walks as dotted lines.
 - Since 1.0.8, metro rides use BMRCL's published timetable (see below). Walks and buses are estimates. The station order comes from OpenStreetMap, downloaded once and cached.
+
+**New in 1.0.17**
+- **Stops in between on metro directions.** Each train leg has a "N stops in between" link that opens a timeline of every station in the line's colour. On the map, every stop on your trip is a dot. The first and last stops are always labelled, and the stops in between get labels from zoom 13 up.
+- **3D flyovers.** Zoom in to about 14.5 or closer and every flyover in view rises off the ground as a concrete deck on piers. It climbs up from each end and sits higher for each level stacked above another; the metro viaduct is at least 12 m up. Your route's own flyover is an amber strip laid on top of the deck. The flat amber line underneath fades to a shadow as you zoom in. OpenStreetMap doesn't record deck heights, so the heights are estimates (6.5 m for a flyover, plus 4.5 m for each level above).
+- **More realistic buildings.** Buildings mapped as several parts (a tower on a podium, stepped floors) are now drawn piece by piece, each part at its own height. Before, they were one box. Buildings reach their real height sooner as you zoom in. City 3D buildings are a neutral stone grey instead of blue. Shapes are the real OpenStreetMap outlines, but roofs aren't modelled: every building has a flat top.
 
 **New in 1.0.16**
 - **The home screen is just the map.** The bottom panel (Explore Bengaluru, the landmark cards, and the saved and recent lists) is gone. Home and Work are in the top chips, and your saved and recent places still appear when you tap the search bar.

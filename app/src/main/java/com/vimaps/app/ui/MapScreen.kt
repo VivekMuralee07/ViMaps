@@ -1081,9 +1081,49 @@ private fun TripLegCard(leg: TripLeg, selected: Boolean, onClick: () -> Unit) {
             if (leg.kind == TripLegKind.RIDE) Spacer(Modifier.height(4.dp))
             Text(leg.title, color = VM.Text, style = MaterialTheme.typography.titleSmall)
             Text(leg.detail, color = VM.TextDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp))
+            if (leg.kind == TripLegKind.RIDE && leg.stopNames.size > 2) StopList(leg, c)
         }
         Spacer(Modifier.width(8.dp))
         Text("${kotlin.math.ceil(leg.minutes).toInt()} min", color = VM.TextDim, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+/** "N stops" toggle; open, the stations of the ride on a line in the line's colour. */
+/** Whether stop lists start expanded (screenshots show them open). */
+internal val LocalStopsOpen = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+@Composable
+private fun StopList(leg: TripLeg, c: Color) {
+    val startOpen = LocalStopsOpen.current
+    var open by androidx.compose.runtime.saveable.rememberSaveable(leg.stopNames) { mutableStateOf(startOpen) }
+    val between = leg.stopNames.size - 2
+    Row(
+        Modifier.padding(top = 6.dp).clip(RoundedCornerShape(10.dp)).clickable { open = !open }.padding(vertical = 4.dp, horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(if (open) "Hide stops" else "$between stop${if (between == 1) "" else "s"} in between",
+            color = if (c.luminance() > 0.6f) VM.Amber else c, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+        Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, tint = VM.TextDim, modifier = Modifier.size(18.dp))
+    }
+    androidx.compose.animation.AnimatedVisibility(open, enter = androidx.compose.animation.expandVertically() + fadeIn(),
+        exit = androidx.compose.animation.shrinkVertically() + fadeOut()) {
+        Column(Modifier.padding(top = 2.dp)) {
+            leg.stopNames.forEachIndexed { k, name ->
+                val end = k == 0 || k == leg.stopNames.lastIndex
+                Row(Modifier.height(if (end) 26.dp else 22.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // Timeline: the line runs through every stop; board and alight stops are bigger.
+                    Box(Modifier.width(16.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                        Box(Modifier.width(3.dp).fillMaxHeight().padding(top = if (k == 0) 11.dp else 0.dp, bottom = if (k == leg.stopNames.lastIndex) 11.dp else 0.dp)
+                            .background(c))
+                        Box(Modifier.size(if (end) 11.dp else 7.dp).clip(CircleShape).background(if (end) c else Color.White)
+                            .border(2.dp, c, CircleShape))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(name, color = if (end) VM.Text else VM.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = if (end) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
     }
 }
 

@@ -48,10 +48,14 @@ class ScreenshotTest {
         Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
     }
 
-    private fun shot(name: String, map: String, state: UiState, layers: Boolean = false, metroOpen: Boolean = false) {
+    private fun shot(name: String, map: String, state: UiState, layers: Boolean = false, metroOpen: Boolean = false, stopsOpen: Boolean = false) {
         assumeTrue("run tools/screenshots/render_map.js first", preview.resolve("map_$map.png").exists())
         paparazzi.snapshot(name) {
-            ViMapsTheme { MapScreen(state, actions, mapContent = { MapImage(map) }, animateSplash = false, initialLayers = layers, initialMetroOpen = metroOpen) }
+            ViMapsTheme {
+                androidx.compose.runtime.CompositionLocalProvider(com.vimaps.app.ui.LocalStopsOpen provides stopsOpen) {
+                    MapScreen(state, actions, mapContent = { MapImage(map) }, animateSplash = false, initialLayers = layers, initialMetroOpen = metroOpen)
+                }
+            }
         }
     }
 
@@ -204,6 +208,20 @@ class ScreenshotTest {
             UiState(showSplash = false, mode = MapMode.CITY_3D, sheet = Sheet.ROUTE, selectedPlace = to, origin = from,
                 travelMode = com.vimaps.app.routing.TravelMode.METRO, trip = trip, selectedLeg = 1,
                 metroAlerts = listOf(com.vimaps.app.data.MetroAlert("a", "Purple Line: trains running 5–10 minutes late due to a technical issue near Trinity.", "", listOf("PURPLE"), emptyList(), null, null))),
+        )
+    }
+
+    @Test fun metroStopsInBetween() {
+        val from = Bengaluru.places.first { it.name == "Vidhana Soudha" }
+        val to = Bengaluru.places.first { it.name == "Lalbagh Botanical Garden" }
+        val raw = com.vimaps.app.routing.MetroRouter(TestMetro.network).plan(from.location, from.name, to.location, to.name)!!
+        val trip = com.vimaps.app.routing.TimetableTrip.apply(raw, timetable, java.time.LocalDate.of(2026, 12, 8), 9 * 3600 + 5 * 60)
+        shot(
+            "25_metro_stops", "city_3d",
+            UiState(showSplash = false, mode = MapMode.CITY_3D, sheet = Sheet.ROUTE, selectedPlace = to, origin = from,
+                // Only the Green Line ride, so its expanded stop list fits on screen.
+                travelMode = com.vimaps.app.routing.TravelMode.METRO, trip = trip.copy(legs = trip.legs.filter { it.kind == com.vimaps.app.routing.TripLegKind.RIDE }.takeLast(1)), selectedLeg = 0),
+            stopsOpen = true,
         )
     }
 

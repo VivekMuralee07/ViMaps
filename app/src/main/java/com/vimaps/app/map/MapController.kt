@@ -16,6 +16,9 @@ import android.view.animation.LinearInterpolator
 import com.vimaps.app.data.CameraSpec
 import com.vimaps.app.data.LatLon
 import com.vimaps.app.routing.BridgeLine
+import com.vimaps.app.routing.DeckBlock
+import com.vimaps.app.routing.DeckLine
+import com.vimaps.app.routing.Flyover3D
 import com.vimaps.app.routing.Geo
 import com.vimaps.app.routing.GuidanceItem
 import com.vimaps.app.routing.GuidanceKind
@@ -47,6 +50,7 @@ import org.maplibre.android.style.layers.PropertyFactory.fillExtrusionBase
 import org.maplibre.android.style.layers.PropertyFactory.fillExtrusionColor
 import org.maplibre.android.style.layers.PropertyFactory.fillExtrusionHeight
 import org.maplibre.android.style.layers.PropertyFactory.fillExtrusionOpacity
+import org.maplibre.android.style.layers.PropertyFactory.fillExtrusionVerticalGradient
 import org.maplibre.android.style.layers.PropertyFactory.iconAllowOverlap
 import org.maplibre.android.style.layers.PropertyFactory.iconAnchor
 import org.maplibre.android.style.layers.PropertyFactory.iconIgnorePlacement
@@ -73,6 +77,7 @@ import org.maplibre.android.style.layers.PropertyFactory.textHaloColor
 import org.maplibre.android.style.layers.PropertyFactory.textHaloWidth
 import org.maplibre.android.style.layers.PropertyFactory.textMaxWidth
 import org.maplibre.android.style.layers.PropertyFactory.textOffset
+import org.maplibre.android.style.layers.PropertyFactory.textOpacity
 import org.maplibre.android.style.layers.PropertyFactory.textOptional
 import org.maplibre.android.style.layers.PropertyFactory.textSize
 import org.maplibre.android.style.layers.PropertyFactory.visibility
@@ -110,6 +115,12 @@ class MapController(private val context: Context, val map: MapLibreMap) {
     private var sun: Triple<Double, Double, MapMode>? = null
     private var landmarks: List<com.vimaps.app.data.LandmarkShape>? = null
     private var styleReady = false
+    /** 3D flyover decks built from the tiles in view (see [refreshDecks]). */
+    private var decks: List<DeckBlock> = emptyList()
+    private var deckSignature: String? = null
+    private val deckWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val deckRetry = Runnable { refreshDecks() }
     var onUserGesture: (() -> Unit)? = null
 
     init {
@@ -136,6 +147,13 @@ class MapController(private val context: Context, val map: MapLibreMap) {
                 onUserGesture?.invoke()
             }
         }
+        // Raise the flyovers in view once the camera settles, and again a moment later for
+        // tiles that were still loading.
+        map.addOnCameraIdleListener {
+            refreshDecks()
+            mainHandler.removeCallbacks(deckRetry)
+            mainHandler.postDelayed(deckRetry, 1500)
+        }
     }
 
     // ------------------------------------------------------------------ style
@@ -145,6 +163,9 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         map.setStyle(Style.Builder().fromJson(styleJson)) { style ->
             addRuntimeLayers(style)
             styleReady = true
+            deckSignature = null
+            decks = emptyList()
+            mainHandler.postDelayed(deckRetry, 800)
             currentPlan?.let { showRoute(it, altPlans, animate = false) }
             showMetro(metro, metroVisible)
             currentTrip?.let { showTrip(it, fit = false) }
@@ -188,6 +209,7 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         style.addImage(IMG_ARROWHEAD, arrowHead())
         style.addSource(GeoJsonSource(SRC_FLYOVER_LINE))
         style.addSource(GeoJsonSource(SRC_FLYOVER_3D))
+        style.addSource(GeoJsonSource(SRC_DECKS))
         style.addSource(GeoJsonSource(SRC_BELOW))
         style.addSource(GeoJsonSource(SRC_POINTS))
         style.addSource(GeoJsonSource(SRC_FOCUS))
@@ -242,8 +264,14 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         )
         // A raised amber deck: the route literally rises above the city on flyovers.
         val fly3d = FillExtrusionLayer(L_FLYOVER_3D, SRC_FLYOVER_3D).withProperties(
-            fillExtrusionColor(StyleFactory.FLYOVER_AMBER), fillExtrusionBase(7f), fillExtrusionHeight(9.5f), fillExtrusionOpacity(0.85f),
+            fillExtrusionColor(StyleFactory.FLYOVER_AMBER), fillExtrusionBase(get("base")), fillExtrusionHeight(get("top")), fillExtrusionOpacity(1f),
         )
+        // Every flyover in view, raised in 3D: concrete deck on piers.
+        val deckLayer = FillExtrusionLayer(L_DECKS, SRC_DECKS).withProperties(
+            fillExtrusionColor(deckColour(sun?.third ?: MapMode.CITY_3D)), fillExtrusionBase(get("base")), fillExtrusionHeight(get("top")),
+            fillExtrusionOpacity(1f), fillExtrusionVerticalGradient(true),
+        )
+        deckLayer.minZoom = 14.5f
         val focus = CircleLayer(L_FOCUS, SRC_FOCUS).withProperties(
             circleColor("#2EE6C5"), circleOpacity(0.25f), circleRadius(18f), circleStrokeColor("#FFFFFF"), circleStrokeWidth(2f),
             circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP),
@@ -329,10 +357,21 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         val tripAuto = LineLayer(L_TRIP_AUTO, SRC_TRIP).withProperties(
             lineColor(StyleFactory.FLYOVER_AMBER), lineWidth(4.5f), lineDasharray(arrayOf(2f, 1.4f)), lineOpacity(0.95f),
         ).withFilter(Expression.eq(get("kind"), literal("AUTO")))
+        val isEnd = Expression.eq(get("end"), literal(true))
         val tripStops = CircleLayer(L_TRIP_STOPS, SRC_TRIP_POINTS).withProperties(
-            circleColor("#FFFFFF"), circleStrokeColor(Expression.toColor(get("colour"))), circleStrokeWidth(3f),
-            circleRadius(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(10, 3.5f), Expression.stop(16, 7f))),
+            circleColor("#FFFFFF"), circleStrokeColor(Expression.toColor(get("colour"))),
+            circleStrokeWidth(Expression.switchCase(isEnd, literal(3f), literal(2f))),
+            circleRadius(Expression.interpolate(Expression.linear(), Expression.zoom(),
+                Expression.stop(10, Expression.switchCase(isEnd, literal(3.5f), literal(2f))),
+                Expression.stop(16, Expression.switchCase(isEnd, literal(7f), literal(4.5f))))),
             circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP),
+        )
+        val tripStopNames = SymbolLayer(L_TRIP_STOP_NAMES, SRC_TRIP_POINTS).withProperties(
+            textField(get("name")), textFont(arrayOf("Noto Sans Regular")), textAnchor(Property.TEXT_ANCHOR_LEFT), textOffset(arrayOf(0.9f, 0f)),
+            textSize(Expression.switchCase(isEnd, literal(12.5f), literal(10.5f))), textColor("#FFFFFF"), textHaloColor("#CC101828"), textHaloWidth(1.5f),
+            textOptional(true), textMaxWidth(9f),
+            // Board/alight names from zoom 11; the stops in between from zoom 13.
+            textOpacity(Expression.step(Expression.zoom(), Expression.switchCase(isEnd, literal(1f), literal(0f)), Expression.stop(13, 1f))),
         )
         // Places along the route (petrol, EV, toilets) and speed cameras.
         style.addLayer(SymbolLayer(L_EXTRAS, SRC_EXTRAS).withProperties(
@@ -364,12 +403,14 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         )
         lm.minZoom = 13.5f
         style.addLayer(lm)
+        style.addLayer(deckLayer)
 
         style.addLayer(tripAuto)
         style.addLayer(tripWalk)
         style.addLayer(tripRideCasing)
         style.addLayer(tripRide)
         style.addLayer(tripStops)
+        style.addLayer(tripStopNames)
         style.addLayerAbove(below, L_ROUTE)
         style.addLayerAbove(flyLine, L_BELOW)
         style.addLayer(fly3d)
@@ -553,6 +594,7 @@ class MapController(private val context: Context, val map: MapLibreMap) {
     /** Sun-driven lighting: the light comes from where the sun is, warmer when it's low. */
     fun applySun(azimuth: Double, altitude: Double, mode: MapMode) {
         sun = Triple(azimuth, altitude, mode)
+        (map.style?.getLayer(L_DECKS) as? FillExtrusionLayer)?.setProperties(fillExtrusionColor(deckColour(mode)))
         val light = map.style?.light ?: return
         val l = StyleFactory.sunLight(mode, azimuth, altitude)
         runCatching {
@@ -685,9 +727,17 @@ class MapController(private val context: Context, val map: MapLibreMap) {
             },
         ))
         val pts = ArrayList<Feature>()
+        // Every station along each ride: boarding and alighting larger and always labelled,
+        // the stops in between smaller, labelled when zoomed in.
         legs.filter { it.kind == com.vimaps.app.routing.TripLegKind.RIDE }.forEach { leg ->
-            listOf(leg.from, leg.to).forEach { p ->
-                pts += Feature.fromGeometry(Point.fromLngLat(p.lon, p.lat)).also { it.addStringProperty("colour", leg.lineColour ?: "#8F6BFF") }
+            val locs = leg.stopLocations.ifEmpty { listOf(leg.from, leg.to) }
+            locs.forEachIndexed { k, p ->
+                val end = k == 0 || k == locs.lastIndex
+                pts += Feature.fromGeometry(Point.fromLngLat(p.lon, p.lat)).also {
+                    it.addStringProperty("colour", leg.lineColour ?: "#8F6BFF")
+                    it.addBooleanProperty("end", end)
+                    leg.stopNames.getOrNull(k)?.let { n -> it.addStringProperty("name", n.substringBefore(",").substringBefore(" (")) }
+                }
             }
         }
         style.getSourceAs<GeoJsonSource>(SRC_TRIP_POINTS)?.setGeoJson(FeatureCollection.fromFeatures(pts))
@@ -734,12 +784,7 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         style.getSourceAs<GeoJsonSource>(SRC_FLYOVER_LINE)?.setGeoJson(FeatureCollection.fromFeatures(
             plan.flyovers.filter { it.onRoute }.map { Feature.fromGeometry(it.geometry.toLineString()) },
         ))
-        style.getSourceAs<GeoJsonSource>(SRC_FLYOVER_3D)?.setGeoJson(FeatureCollection.fromFeatures(
-            plan.flyovers.filter { it.onRoute }.mapNotNull { f ->
-                val ring = Geo.buffer(f.geometry, 5.5)
-                if (ring.size < 4) null else Feature.fromGeometry(Polygon.fromLngLats(listOf(ring.map { Point.fromLngLat(it.lon, it.lat) })))
-            },
-        ))
+        showRibbons()
         style.getSourceAs<GeoJsonSource>(SRC_BELOW)?.setGeoJson(FeatureCollection.fromFeatures(
             plan.flyovers.filter { !it.onRoute }.map { Feature.fromGeometry(it.geometry.toLineString()) },
         ))
@@ -955,6 +1000,65 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         if (lc.isLocationComponentActivated) { lc.cameraMode = CameraMode.NONE; lc.renderMode = RenderMode.COMPASS }
     }
 
+    /**
+     * Reads the bridges in the loaded tiles and turns them into 3D decks on a worker thread.
+     * Skipped below zoom 14 and when nothing new has loaded since the last build.
+     */
+    fun refreshDecks() {
+        val style = map.style ?: return
+        if (!styleReady || map.cameraPosition.zoom < 14.0) return
+        val src = style.getSourceAs<VectorSource>("openmaptiles") ?: return
+        val raw = try {
+            src.querySourceFeatures(arrayOf("transportation"), Expression.eq(get("brunnel"), literal("bridge")))
+        } catch (e: Exception) { return }
+        val lines = raw.mapNotNull { f ->
+            val cls = runCatching { f.getStringProperty("class") }.getOrNull() ?: return@mapNotNull null
+            val layer = runCatching { f.getNumberProperty("layer")?.toInt() }.getOrNull() ?: 1
+            val coords = when (val g = f.geometry()) {
+                is LineString -> listOf(g.coordinates())
+                is org.maplibre.geojson.MultiLineString -> g.coordinates()
+                else -> return@mapNotNull null
+            }
+            coords.map { c -> DeckLine(cls, c.map { LatLon(it.latitude(), it.longitude()) }, layer) }
+        }.flatten()
+        val sig = "${lines.size}:${lines.sumOf { it.geometry.size }}"
+        if (sig == deckSignature) return
+        deckSignature = sig
+        deckWorker.execute {
+            val built = runCatching { Flyover3D.build(lines) }.getOrDefault(emptyList())
+            mainHandler.post {
+                decks = built
+                if (!styleReady) return@post
+                map.style?.getSourceAs<GeoJsonSource>(SRC_DECKS)?.setGeoJson(FeatureCollection.fromFeatures(built.map { it.toFeature() }))
+                showRibbons()
+            }
+        }
+    }
+
+    /** The route's flyovers as amber ribbons on top of the concrete decks. */
+    private fun showRibbons() {
+        val style = map.style ?: return
+        val plan = currentPlan
+        val feats = plan?.flyovers?.filter { it.onRoute }?.flatMap { Flyover3D.ribbon(it.geometry, decks) }?.map { it.toFeature() }.orEmpty()
+        style.getSourceAs<GeoJsonSource>(SRC_FLYOVER_3D)?.setGeoJson(FeatureCollection.fromFeatures(feats))
+    }
+
+    private fun DeckBlock.toFeature(): Feature =
+        Feature.fromGeometry(Polygon.fromLngLats(listOf(ring.map { Point.fromLngLat(it.lon, it.lat) }))).also {
+            it.addNumberProperty("base", base)
+            it.addNumberProperty("top", top)
+            it.addStringProperty("kind", kind.name)
+        }
+
+    private fun deckColour(mode: MapMode): Expression {
+        val (deck, pier) = when (mode) {
+            MapMode.NIGHT_3D -> "#3A4566" to "#2A3350"
+            MapMode.PHOTO_3D -> "#D9D6CF" to "#B5B1A8"
+            else -> "#CDD1D8" to "#A9AFBA"
+        }
+        return Expression.match(get("kind"), Expression.color(Color.parseColor(deck)), Expression.stop("PIER", Expression.color(Color.parseColor(pier))))
+    }
+
     /** Bridges from the loaded vector tiles: fallback input for flyover detection. */
     fun bridgesFromTiles(): List<BridgeLine> {
         val src = map.style?.getSourceAs<VectorSource>("openmaptiles") ?: return emptyList()
@@ -969,6 +1073,7 @@ class MapController(private val context: Context, val map: MapLibreMap) {
 
     fun onDestroy() {
         stopOrbit(); routeAnim?.cancel(); flyAnim?.cancel(); pulseAnim?.cancel()
+        mainHandler.removeCallbacks(deckRetry); deckWorker.shutdownNow()
     }
 
     // -------------------------------------------------------------- drawables
@@ -1074,6 +1179,8 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         private const val IMG_ARROWHEAD = "vm-arrowhead"
         private const val SRC_FLYOVER_LINE = "vm-flyover-line"
         private const val SRC_FLYOVER_3D = "vm-flyover-3d"
+        private const val SRC_DECKS = "vm-decks"
+        private const val L_DECKS = "vm-decks"
         private const val SRC_BELOW = "vm-below"
         private const val SRC_POINTS = "vm-points"
         private const val SRC_FOCUS = "vm-focus"
@@ -1116,6 +1223,7 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         private const val IMG_CAMERA = "vm-camera"
 
         private const val SRC_TRIP_POINTS = "vm-trip-points"
+        private const val L_TRIP_STOP_NAMES = "vm-trip-stop-names"
         private const val L_TRIP_RIDE = "vm-trip-ride"
         private const val L_TRIP_RIDE_CASING = "vm-trip-ride-casing"
         private const val L_TRIP_WALK = "vm-trip-walk"
