@@ -87,6 +87,10 @@ data class RoutePlan(
     val flyovers: List<Flyover>,
     val guidance: List<GuidanceItem>,
     val summary: String,
+    /** A walking route (no flyovers, lanes, speed limits or cameras). */
+    val walking: Boolean = false,
+    /** Shown on the route sheet, e.g. when the walking time is only an estimate. */
+    val note: String? = null,
 )
 
 /** Metres of the route that run on top of flyovers. */

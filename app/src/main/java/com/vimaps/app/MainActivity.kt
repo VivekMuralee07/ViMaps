@@ -186,7 +186,7 @@ private fun MapHost(vm: MapViewModel, state: com.vimaps.app.ui.UiState) {
                 MapCommand.StartFlyThrough -> c.playFlyThrough(vm::onFlyThroughProgress, vm::onFlyThroughEnded)
                 MapCommand.StopFlyThrough -> c.stopFlyThrough()
                 is MapCommand.Pitch -> c.setPitch(cmd.pitch)
-                is MapCommand.Follow -> { following = cmd.on; if (!cmd.on) c.stopFollowing() }
+                is MapCommand.Follow -> { following = cmd.on; c.walking = cmd.walking; if (!cmd.on) c.stopFollowing() }
             }
         }
     }

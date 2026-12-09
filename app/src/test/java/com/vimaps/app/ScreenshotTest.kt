@@ -98,6 +98,17 @@ class ScreenshotTest {
                 recents = listOf(p("Kempegowda International Airport"), p("Orion Mall"))),
         ))
     }
+    @Test fun walkingRoute() {
+        val drive = flyoverPlan()
+        // As the walking router would time it: about 4.7 km/h.
+        val r = drive.route.copy(duration = drive.route.distance / 1.3, steps = drive.route.steps.map { it.copy(duration = it.distance / 1.3) })
+        val walk = com.vimaps.app.routing.WalkPlanner.plan(r, drive.origin, drive.originName, drive.destination, drive.destinationName,
+            com.vimaps.app.routing.RouteNarrator())
+        shot("23_walk_route", "route_photo_3d", UiState(
+            showSplash = false, sheet = Sheet.ROUTE, travelMode = com.vimaps.app.routing.TravelMode.WALK,
+            plan = walk, plans = listOf(walk), selectedPlace = ecity, origin = silk,
+        ))
+    }
     @Test fun splash() = shot("0_splash", "photo_3d", UiState(showSplash = true))
 
     private fun flyoverPlan(): RoutePlan {

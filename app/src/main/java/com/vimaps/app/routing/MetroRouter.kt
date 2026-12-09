@@ -7,7 +7,7 @@ import com.vimaps.app.data.TransitMode
 import java.util.PriorityQueue
 import kotlin.math.floor
 
-enum class TravelMode(val label: String) { DRIVE("Drive"), METRO("Metro") }
+enum class TravelMode(val label: String) { DRIVE("Drive"), WALK("Walk"), METRO("Metro") }
 
 enum class TripLegKind { WALK, AUTO, RIDE, CHANGE }
 

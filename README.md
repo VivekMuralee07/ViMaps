@@ -7,9 +7,9 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 |---|---|---|---|---|---|---|---|---|
 | ![](docs/screenshots/0_splash.png) | ![](docs/screenshots/1_opening_photo_3d.png) | ![](docs/screenshots/2_opening_city_3d.png) | ![](docs/screenshots/3_opening_night_3d.png) | ![](docs/screenshots/20_layers_picker.png) | ![](docs/screenshots/22_home_city.png) | ![](docs/screenshots/4_route_flyover.png) | ![](docs/screenshots/5_tapped_place.png) | ![](docs/screenshots/21_place_card_city.png) |
 
-| Route options | Metro directions | Next trains at a station | Food nearby | Petrol & more nearby | Metro navigation | Full-screen 3D preview | Saved places | Driving: lanes, speed, camera | Arrived | Settings & offline map | Trip history |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| ![](docs/screenshots/8_route_options.png) | ![](docs/screenshots/13_metro_directions.png) | ![](docs/screenshots/17_station_next_trains.png) | ![](docs/screenshots/18_food_nearby.png) | ![](docs/screenshots/19_nearby_petrol.png) | ![](docs/screenshots/15_metro_navigating.png) | ![](docs/screenshots/14_3d_preview_full_screen.png) | ![](docs/screenshots/9_saved_places.png) | ![](docs/screenshots/10_navigating.png) | ![](docs/screenshots/11_arrived.png) | ![](docs/screenshots/12_settings_offline.png) | ![](docs/screenshots/16_trip_history.png) |
+| Route options | Walking route | Metro directions | Next trains at a station | Food nearby | Petrol & more nearby | Metro navigation | Full-screen 3D preview | Saved places | Driving: lanes, speed, camera | Arrived | Settings & offline map | Trip history |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| ![](docs/screenshots/8_route_options.png) | ![](docs/screenshots/23_walk_route.png) | ![](docs/screenshots/13_metro_directions.png) | ![](docs/screenshots/17_station_next_trains.png) | ![](docs/screenshots/18_food_nearby.png) | ![](docs/screenshots/19_nearby_petrol.png) | ![](docs/screenshots/15_metro_navigating.png) | ![](docs/screenshots/14_3d_preview_full_screen.png) | ![](docs/screenshots/9_saved_places.png) | ![](docs/screenshots/10_navigating.png) | ![](docs/screenshots/11_arrived.png) | ![](docs/screenshots/12_settings_offline.png) | ![](docs/screenshots/16_trip_history.png) |
 
 ## Features
 
@@ -57,6 +57,10 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 - If no station is within about 1.5 km, it suggests an auto or cab for that part instead. For short trips it says walking is quicker.
 - Each step can be tapped to show it on the map. Rides are drawn in the line's colour, walks as dotted lines.
 - Since 1.0.8, metro rides use BMRCL's published timetable (see below). Walks and buses are estimates. The station order comes from OpenStreetMap, downloaded once and cached.
+
+**New in 1.0.13**
+- **Walk mode.** The route sheet has a third tab, **Walk**, next to Drive and Metro. Walking routes come from the free FOSSGIS walking router (routing.openstreetmap.de), which uses footpaths and ignores one-way rules. Navigation works like driving, with voice and the turn banner, but turns are announced closer (about 120 m and 25 m ahead), the camera is lower and closer, and there's no speed sign. Walks longer than 4 km suggest the metro or an auto. If the walking router doesn't answer, ViMaps uses the car route timed at walking pace and says so. Walks aren't added to trip history.
+- **Book a ride with Uber or Rapido** from the route sheet. **Uber** opens with the destination already filled in (and your chosen start, or your current location), using Uber's official deep link. Without the Uber app it opens Uber's website. **Rapido** has no public link for this, so ViMaps copies the destination to the clipboard and opens Rapido, ready to paste into the Drop box (or the Play Store if Rapido isn't installed).
 
 **New in 1.0.12: design refresh**
 - **More map, less clutter.** The top is just the search bar and one chip row. The Photo / City / Night switch moved behind the layers button in the search bar, which opens a picker with a preview of each style.
@@ -183,7 +187,7 @@ The MapLibre native GL map can't render inside the JVM screenshot tool. So the s
 | Metro times, frequency, fares | Built-in approximate tables | `routing/MetroInfo.kt` |
 | Metro/bus navigation | On the phone | `routing/MetroNavigator.kt` |
 | Bus routes | Overpass API (OpenStreetMap) | `data/Bus.kt` |
-| Walking routes | [FOSSGIS OSRM foot](https://routing.openstreetmap.de) | `routing/TripRefiner.kt` |
+| Walking routes (Walk mode, metro walks) | [FOSSGIS OSRM foot](https://routing.openstreetmap.de) | `routing/WalkPlanner.kt`, `routing/TripRefiner.kt` |
 | Speed limits, cameras, fuel/EV/toilets | Overpass API (OpenStreetMap) | `routing/RouteExtras.kt` |
 | Landmark shapes | Overpass API (OpenStreetMap) | `data/Landmarks.kt` |
 | Trip history | On the phone (SharedPreferences) | `data/SavedPlaces.kt` |

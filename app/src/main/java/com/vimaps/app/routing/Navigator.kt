@@ -34,9 +34,14 @@ class Navigator(private val plan: RoutePlan) {
         val dist = (items[next].atDistance - travelled).coerceAtLeast(0.0)
         val item = items[next]
 
-        val early = if (item.kind == GuidanceKind.FLYOVER_UP || item.kind == GuidanceKind.STAY_BELOW) 600.0 else 400.0
+        // On foot, turns are announced much closer: 120 m ahead and again at about 25 m.
+        val early = when {
+            plan.walking -> 120.0
+            item.kind == GuidanceKind.FLYOVER_UP || item.kind == GuidanceKind.STAY_BELOW -> 600.0
+            else -> 400.0
+        }
         val stage = when {
-            dist < 80 -> 2
+            dist < (if (plan.walking) 25.0 else 80.0) -> 2
             dist < early -> 1
             else -> 0
         }
