@@ -203,8 +203,7 @@ fun MapScreen(
                         AnimatedVisibility(!state.searchActive && state.sheet == Sheet.NONE) {
                             Column {
                                 ModeSwitcher(state.mode, actions)
-                                QuickChips(state, actions)
-                                NearbyChips(actions)
+                                NearbyChips(state, actions)
                             }
                         }
                     }
@@ -429,47 +428,25 @@ private fun ModeSwitcher(mode: MapMode, actions: MapActions) {
 }
 
 @Composable
-private fun QuickChips(state: UiState, actions: MapActions) {
-    val picks = listOf(
-        "Airport" to "Kempegowda International Airport",
-        "Hebbal Flyover" to "Hebbal Flyover",
-        "MG Road" to "MG Road Metro",
-        "Electronic City" to "Electronic City",
-        "Lalbagh" to "Lalbagh Botanical Garden",
-        "Whitefield" to "Whitefield",
-    )
-    LazyRow(
-        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        item { Chip(Icons.Filled.Home, if (state.saved.home != null) "Home" else "Set Home", VM.Teal) { actions.onGoSaved(true) } }
-        item { Chip(Icons.Filled.Work, if (state.saved.work != null) "Work" else "Set Work", VM.Sky) { actions.onGoSaved(false) } }
-        item {
-            Chip(Icons.Filled.DirectionsSubway, "Metro", Color(0xFFB18CFF), active = state.settings.showMetro, onClick = actions::onToggleMetro)
-        }
-        items(picks) { (label, name) ->
-            val place = Bengaluru.places.first { it.name == name }
-            Glass(shape = RoundedCornerShape(18.dp), elevation = 8.dp) {
-                Row(
-                    Modifier.clickable { actions.onPlaceChosen(place) }.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(categoryIcon(place.category), null, tint = categoryColor(place.category), modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(label, style = MaterialTheme.typography.labelMedium, color = VM.Text)
-                }
-            }
+private fun SmallChip(icon: ImageVector, label: String, tint: Color, onClick: () -> Unit) {
+    Glass(shape = RoundedCornerShape(16.dp), elevation = 6.dp) {
+        Row(Modifier.clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(5.dp))
+            Text(label, style = MaterialTheme.typography.labelMedium, color = VM.Text)
         }
     }
 }
 
-/** Petrol pumps, EV charging, toilets, food… around you, or the area on screen. */
+/** Home, Work, then petrol pumps, EV charging, food, toilets… around you, or the area on screen. */
 @Composable
-private fun NearbyChips(actions: MapActions) {
+private fun NearbyChips(state: UiState, actions: MapActions) {
     LazyRow(
-        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 8.dp),
+        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        item { SmallChip(Icons.Filled.Home, if (state.saved.home != null) "Home" else "Set Home", VM.Teal) { actions.onGoSaved(true) } }
+        item { SmallChip(Icons.Filled.Work, if (state.saved.work != null) "Work" else "Set Work", VM.Sky) { actions.onGoSaved(false) } }
         items(listOf(com.vimaps.app.data.NearbyCategory.PETROL, com.vimaps.app.data.NearbyCategory.EV, com.vimaps.app.data.NearbyCategory.FOOD,
             com.vimaps.app.data.NearbyCategory.TOILETS, com.vimaps.app.data.NearbyCategory.ATM, com.vimaps.app.data.NearbyCategory.HOSPITAL,
             com.vimaps.app.data.NearbyCategory.PHARMACY, com.vimaps.app.data.NearbyCategory.PARKING)) { c ->
@@ -483,22 +460,6 @@ private fun NearbyChips(actions: MapActions) {
                     Text(c.label, style = MaterialTheme.typography.labelMedium, color = VM.Text)
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun Chip(icon: ImageVector, label: String, tint: Color, active: Boolean = false, onClick: () -> Unit) {
-    Glass(shape = RoundedCornerShape(18.dp), elevation = 8.dp) {
-        Row(
-            Modifier.clickable(onClick = onClick)
-                .then(if (active) Modifier.background(tint.copy(alpha = 0.22f)) else Modifier)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(icon, null, tint = tint, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(label, style = MaterialTheme.typography.labelMedium, color = VM.Text)
         }
     }
 }
