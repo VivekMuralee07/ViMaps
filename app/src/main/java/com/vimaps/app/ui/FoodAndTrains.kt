@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +55,8 @@ import com.vimaps.app.ui.components.Glass
 import com.vimaps.app.ui.components.Pill
 import com.vimaps.app.ui.components.pulse
 import com.vimaps.app.ui.theme.VM
+
+private fun radiusLabel(m: Int) = if (m >= 1000) "${m / 1000}${if (m % 1000 != 0) "." + (m % 1000) / 100 else ""} km" else "$m m"
 
 private fun lineColor(hex: String): Color = runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(VM.Violet)
 
@@ -140,15 +143,32 @@ internal fun EatsPanel(state: UiState, actions: MapActions) {
         Column(Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("FOOD NEARBY", color = VM.TextFaint, style = MaterialTheme.typography.labelSmall)
+                    Text("${e.category.title.uppercase()} NEARBY", color = VM.TextFaint, style = MaterialTheme.typography.labelSmall)
                     Text("Around ${e.placeName}", color = VM.Text, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 CloseButton(actions::onCloseEats)
             }
             Spacer(Modifier.height(10.dp))
+            // What to look for
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                com.vimaps.app.data.NearbyCategory.entries.forEach { c ->
+                    val on = c == e.category
+                    Row(
+                        Modifier.clip(RoundedCornerShape(14.dp))
+                            .background(if (on) VM.Accent else Brush.linearGradient(listOf(VM.GlassLight, VM.GlassLight)))
+                            .clickable { actions.onNearbyCategory(c) }.padding(horizontal = 11.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(c.emoji, fontSize = 13.sp)
+                        Spacer(Modifier.width(5.dp))
+                        Text(c.label, color = if (on) VM.Night else VM.TextDim, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
             // Radius
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(VM.GlassLight).padding(3.dp)) {
-                listOf(500 to "Within 500 m", 1000 to "Within 1 km").forEach { (m, label) ->
+                e.category.radii.map { it to "Within ${radiusLabel(it)}" }.forEach { (m, label) ->
                     val on = e.radius == m
                     Box(
                         Modifier.weight(1f).clip(RoundedCornerShape(13.dp)).then(if (on) Modifier.background(VM.Accent) else Modifier)
@@ -159,7 +179,7 @@ internal fun EatsPanel(state: UiState, actions: MapActions) {
             }
             Spacer(Modifier.height(8.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                EatFilter.entries.forEach { f ->
+                EatFilter.entries.filter { e.category == com.vimaps.app.data.NearbyCategory.FOOD || it == EatFilter.OPEN_NOW }.forEach { f ->
                     val on = f in e.filters
                     Box(
                         Modifier.clip(RoundedCornerShape(14.dp))
@@ -173,13 +193,17 @@ internal fun EatsPanel(state: UiState, actions: MapActions) {
             when {
                 e.loading -> {
                     val p = pulse(900)
-                    Text("Finding places to eat…", color = VM.Text.copy(alpha = 0.5f + 0.5f * p), style = MaterialTheme.typography.bodyMedium,
+                    Text(if (e.category == com.vimaps.app.data.NearbyCategory.FOOD) "Finding places to eat…" else "Finding ${e.category.title.lowercase()}…", color = VM.Text.copy(alpha = 0.5f + 0.5f * p), style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(vertical = 16.dp))
                 }
-                e.error != null -> Text(e.error, color = VM.Rose, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 12.dp))
+                e.error != null -> Column(Modifier.padding(vertical = 8.dp)) {
+                    Text(e.error, color = VM.Rose, style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.height(8.dp))
+                    SmallAction(Icons.Filled.Refresh, "Try again", VM.Teal, onClick = actions::onNearbyRetry)
+                }
                 shown.isEmpty() -> Text(
-                    if (e.all.isEmpty()) "No food places are mapped within 1 km of here on OpenStreetMap."
-                    else if (e.radius == 500 && e.all.any { it.distance > 500 }) "Nothing matches within 500 m. Try 1 km or clear the filters."
+                    if (e.all.isEmpty()) "No ${e.category.title.lowercase()} are mapped within ${radiusLabel(e.category.radii.last())} of here on OpenStreetMap."
+                    else if (e.radius < e.category.radii.last() && e.all.any { it.distance > e.radius }) "Nothing matches within ${radiusLabel(e.radius)}. Try ${radiusLabel(e.category.radii.last())}${if (e.filters.isNotEmpty()) " or clear the filters" else ""}."
                     else "Nothing matches these filters.",
                     color = VM.TextDim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 12.dp),
                 )
@@ -192,7 +216,7 @@ internal fun EatsPanel(state: UiState, actions: MapActions) {
                 }
             }
             Spacer(Modifier.height(6.dp))
-            Text("Food places © OpenStreetMap contributors. No ratings or reviews; opening hours may be out of date.",
+            Text("Places © OpenStreetMap contributors. No ratings or reviews; details and opening hours may be missing or out of date.",
                 color = VM.TextFaint, style = MaterialTheme.typography.labelSmall)
         }
     }
@@ -216,7 +240,7 @@ private fun EateryCard(x: Eatery, selected: Boolean, e: EatsUi, actions: MapActi
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(x.name, color = VM.Text, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(listOf(x.kind.label, x.cuisineLabel).filter { it.isNotEmpty() }.joinToString(" · "), color = VM.TextDim,
+                Text((listOf(x.kind.label, x.cuisineLabel) + x.details).filter { it.isNotEmpty() && !x.name.contains(it, ignoreCase = true) }.joinToString(" · "), color = VM.TextDim,
                     style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -236,7 +260,9 @@ private fun EateryCard(x: Eatery, selected: Boolean, e: EatsUi, actions: MapActi
             Column(horizontalAlignment = Alignment.End) {
                 Text(Geo.formatDistance(x.distance), color = VM.Text, style = MaterialTheme.typography.labelLarge)
                 val walk = kotlin.math.ceil(x.distance * MetroRouter.DETOUR / MetroRouter.WALK_M_PER_MIN).toInt().coerceAtLeast(1)
-                Text("~$walk min walk", color = VM.TextDim, style = MaterialTheme.typography.labelSmall)
+                val walkable = e.category !in setOf(com.vimaps.app.data.NearbyCategory.PETROL, com.vimaps.app.data.NearbyCategory.EV, com.vimaps.app.data.NearbyCategory.HOSPITAL)
+                Text(if (walkable && walk <= 25) "~$walk min walk" else "~${kotlin.math.ceil(x.distance * MetroRouter.DETOUR / 300.0).toInt() + 1} min drive",
+                    color = VM.TextDim, style = MaterialTheme.typography.labelSmall)
             }
         }
         if (selected) {

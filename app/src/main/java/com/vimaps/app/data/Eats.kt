@@ -17,6 +17,39 @@ enum class EatKind(val label: String, val emoji: String, val colour: String) {
     FOOD_COURT("Food court", "🍱", "#FF6B8B"),
     SWEETS("Bakery & sweets", "🥐", "#E8A0FF"),
     ICE_CREAM("Ice cream & juice", "🍦", "#5AD1FF"),
+    FUEL("Petrol pump", "⛽", "#FF7A45"),
+    EV("EV charging", "🔌", "#2EE6C5"),
+    TOILET("Toilet", "🚻", "#7FA8FF"),
+    ATM("ATM", "🏧", "#4FC3F7"),
+    BANK("Bank", "🏦", "#4FC3F7"),
+    HOSPITAL("Hospital", "🏥", "#FF5C6C"),
+    CLINIC("Clinic", "🩺", "#FF8A9A"),
+    PHARMACY("Pharmacy", "💊", "#5CD68A"),
+    PARKING("Parking", "🅿️", "#5B8CFF"),
+}
+
+/** What the Nearby panel looks for. Each has two search radii (metres). */
+enum class NearbyCategory(val label: String, val title: String, val emoji: String, val radii: List<Int>) {
+    FOOD("Food", "Food", "🍽", listOf(500, 1000)),
+    PETROL("Petrol", "Petrol pumps", "⛽", listOf(2000, 5000)),
+    EV("EV charging", "EV charging", "🔌", listOf(2000, 5000)),
+    TOILETS("Toilets", "Toilets", "🚻", listOf(500, 1000)),
+    ATM("ATM", "ATMs & banks", "🏧", listOf(500, 1000)),
+    HOSPITAL("Hospitals", "Hospitals & clinics", "🏥", listOf(1000, 3000)),
+    PHARMACY("Pharmacy", "Pharmacies", "💊", listOf(500, 1000)),
+    PARKING("Parking", "Parking", "🅿️", listOf(500, 1000));
+
+    /** Overpass filters (without the area), one per line. */
+    val filters: List<String> get() = when (this) {
+        FOOD -> listOf("""["amenity"~"^(restaurant|cafe|fast_food|food_court|ice_cream)$"]["name"]""", """["shop"~"^(bakery|confectionery|pastry|beverages)$"]["name"]""")
+        PETROL -> listOf("""["amenity"="fuel"]""")
+        EV -> listOf("""["amenity"="charging_station"]""")
+        TOILETS -> listOf("""["amenity"="toilets"]""")
+        ATM -> listOf("""["amenity"="atm"]""", """["amenity"="bank"]["name"]""")
+        HOSPITAL -> listOf("""["amenity"~"^(hospital|clinic|doctors)$"]["name"]""", """["healthcare"~"^(hospital|clinic)$"]["name"]""")
+        PHARMACY -> listOf("""["amenity"="pharmacy"]""", """["shop"="chemist"]["name"]""")
+        PARKING -> listOf("""["amenity"~"^(parking|motorcycle_parking)$"]["access"!~"^(private|no|customers)$"]""")
+    }
 }
 
 enum class Veg { PURE_VEG, VEG_OPTIONS, NON_VEG }
@@ -34,6 +67,8 @@ data class Eatery(
     val phone: String? = null,
     val website: String? = null,
     val address: String? = null,
+    /** Short facts for non-food places: brand, fuels, sockets, fee, 24 hours… */
+    val details: List<String> = emptyList(),
 ) {
     /** True/false from the posted opening hours; null when they're missing or too complex to read. */
     fun openAt(t: LocalDateTime): Boolean? = hours?.let { OpeningHours.isOpen(it, t) }
@@ -42,37 +77,25 @@ data class Eatery(
     }
 }
 
-/** Food places around a point from OpenStreetMap (Overpass). No ratings or reviews: OSM has none. */
+/** Places of a [NearbyCategory] around a point from OpenStreetMap (Overpass). No ratings or reviews: OSM has none. */
 class EatsClient(
-    private val overpassUrl: String = "https://overpass-api.de/api/interpreter",
     private val http: OkHttpClient = OkHttpClient.Builder().callTimeout(45, TimeUnit.SECONDS).build(),
 ) {
     private val cache = LinkedHashMap<String, Pair<Long, List<Eatery>>>()
 
-    fun fetch(centre: LatLon, radius: Int = 1000): List<Eatery> {
-        val key = String.format(java.util.Locale.US, "%.4f,%.4f,%d", centre.lat, centre.lon, radius)
-        cache[key]?.let { (t, l) -> if (System.currentTimeMillis() - t < 30 * 60_000) return l }
-        val req = Request.Builder().url(overpassUrl)
-            .post(FormBody.Builder().add("data", query(centre, radius)).build())
-            .header("User-Agent", "ViMaps/1.0 (Android; personal use)").build()
-        val body = http.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) throw IOException("Overpass HTTP ${r.code}")
-            r.body?.string() ?: throw IOException("Empty Overpass response")
-        }
-        return parse(body, centre).also { cache[key] = System.currentTimeMillis() to it }
+    fun fetch(centre: LatLon, radius: Int = 1000, category: NearbyCategory = NearbyCategory.FOOD): List<Eatery> {
+        val key = String.format(java.util.Locale.US, "%s,%.4f,%.4f,%d", category.name, centre.lat, centre.lon, radius)
+        synchronized(cache) { cache[key] }?.let { (t, l) -> if (System.currentTimeMillis() - t < 30 * 60_000) return l }
+        val body = Overpass.query(query(centre, radius, category), timeoutSec = 45)
+        val list = parse(body, centre)
+        synchronized(cache) { cache[key] = System.currentTimeMillis() to list }
+        return list
     }
 
     companion object {
-        fun query(c: LatLon, radius: Int): String {
+        fun query(c: LatLon, radius: Int, category: NearbyCategory = NearbyCategory.FOOD): String {
             val a = String.format(java.util.Locale.US, "around:%d,%.6f,%.6f", radius, c.lat, c.lon)
-            return """
-                [out:json][timeout:30];
-                (
-                  nwr($a)["amenity"~"^(restaurant|cafe|fast_food|food_court|ice_cream)$"]["name"];
-                  nwr($a)["shop"~"^(bakery|confectionery|pastry|beverages)$"]["name"];
-                );
-                out center tags;
-            """.trimIndent()
+            return "[out:json][timeout:30];\n(\n" + category.filters.joinToString("") { "  nwr($a)$it;\n" } + ");\nout center tags 300;"
         }
 
         fun parse(json: String, centre: LatLon): List<Eatery> {
@@ -82,13 +105,33 @@ class EatsClient(
                 val e = els.getJSONObject(i)
                 val tags = e.optJSONObject("tags") ?: continue
                 fun tag(k: String) = tags.optString(k).trim().takeIf { it.isNotEmpty() }
-                val name = tag("name:en") ?: tag("name") ?: continue
+                val amenity = tag("amenity"); val shop = tag("shop"); val healthcare = tag("healthcare")
+                val brand = tag("brand:en") ?: tag("brand") ?: tag("operator")
+                val generic = when (amenity) {
+                    "fuel" -> brand?.let { "$it petrol pump" } ?: "Petrol pump"
+                    "charging_station" -> brand?.let { "$it EV charging" } ?: "EV charging point"
+                    "toilets" -> "Public toilet"
+                    "atm" -> brand?.let { "$it ATM" } ?: "ATM"
+                    "parking" -> "Parking"
+                    "motorcycle_parking" -> "Two-wheeler parking"
+                    "pharmacy" -> "Pharmacy"
+                    else -> null
+                }
+                val name = tag("name:en") ?: tag("name") ?: generic ?: continue
                 val lat = if (e.has("lat")) e.getDouble("lat") else e.optJSONObject("center")?.optDouble("lat") ?: continue
                 val lon = if (e.has("lon")) e.getDouble("lon") else e.optJSONObject("center")?.optDouble("lon") ?: continue
                 val p = LatLon(lat, lon)
-                val amenity = tag("amenity"); val shop = tag("shop")
                 val cuisine = tag("cuisine")?.split(';')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
                 val kind = when {
+                    amenity == "fuel" -> EatKind.FUEL
+                    amenity == "charging_station" -> EatKind.EV
+                    amenity == "toilets" -> EatKind.TOILET
+                    amenity == "atm" -> EatKind.ATM
+                    amenity == "bank" -> EatKind.BANK
+                    amenity == "hospital" || healthcare == "hospital" -> EatKind.HOSPITAL
+                    amenity == "clinic" || amenity == "doctors" || healthcare == "clinic" -> EatKind.CLINIC
+                    amenity == "pharmacy" || shop == "chemist" -> EatKind.PHARMACY
+                    amenity == "parking" || amenity == "motorcycle_parking" -> EatKind.PARKING
                     amenity == "cafe" -> EatKind.CAFE
                     amenity == "fast_food" -> EatKind.FAST_FOOD
                     amenity == "food_court" -> EatKind.FOOD_COURT
@@ -104,9 +147,38 @@ class EatsClient(
                     else -> null
                 }
                 val addr = listOfNotNull(tag("addr:housenumber"), tag("addr:street"), tag("addr:suburb") ?: tag("addr:city")).joinToString(", ").ifEmpty { null }
+                val details = ArrayList<String>()
+                when (kind) {
+                    EatKind.FUEL -> {
+                        if (brand != null && !name.contains(brand, true)) details += brand
+                        if (tag("fuel:cng") == "yes") details += "CNG"
+                        if (tag("fuel:lpg") == "yes") details += "LPG"
+                        if (tag("fuel:diesel") == "yes") details += "Diesel"
+                    }
+                    EatKind.EV -> {
+                        if (brand != null && !name.contains(brand, true)) details += brand
+                        tags.keys().asSequence().filter { it.startsWith("socket:") && it.indexOf(":", 7) < 0 }
+                            .map { it.removePrefix("socket:").replace('_', ' ').uppercase() }.take(3).forEach { details += it }
+                        tag("capacity")?.let { details += "$it points" }
+                    }
+                    EatKind.TOILET -> {
+                        when (tag("fee")) { "yes" -> details += "Paid"; "no" -> details += "Free" }
+                        if (tag("wheelchair") == "yes") details += "Wheelchair access"
+                        if (tag("female") == "yes" && tag("male") == "yes" || tag("unisex") == "yes") details += "All genders"
+                    }
+                    EatKind.HOSPITAL -> if (tag("emergency") == "yes") details += "Emergency"
+                    EatKind.PARKING -> {
+                        when (tag("fee")) { "yes" -> details += "Paid"; "no" -> details += "Free" }
+                        when (tag("parking")) { "multi-storey" -> details += "Multi-level"; "underground" -> details += "Basement" }
+                        tag("capacity")?.let { details += "$it spaces" }
+                    }
+                    EatKind.ATM, EatKind.BANK -> if (brand != null && !name.contains(brand, true)) details += brand
+                    else -> Unit
+                }
+                if (tag("opening_hours") == "24/7") details += "24 hours"
                 out += Eatery(
                     "${e.optString("type")}/${e.optLong("id")}", name, kind, p, Geo.distance(centre, p), cuisine, veg,
-                    tag("opening_hours"), tag("phone") ?: tag("contact:phone"), tag("website") ?: tag("contact:website"), addr,
+                    tag("opening_hours"), tag("phone") ?: tag("contact:phone"), tag("website") ?: tag("contact:website"), addr, details,
                 )
             }
             // Chains sometimes map the same outlet as a node and a building: keep one.

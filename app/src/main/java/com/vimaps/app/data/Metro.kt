@@ -38,21 +38,13 @@ data class MetroNetwork(val lines: List<MetroLine>, val stations: List<MetroStat
 class MetroRepository(
     private val cacheFile: File,
     private val http: OkHttpClient = OsrmClient.defaultHttp,
-    private val overpassUrl: String = "https://overpass-api.de/api/interpreter",
 ) {
     fun cached(): MetroNetwork? = runCatching { cacheFile.takeIf { it.exists() }?.readText()?.let(::parse) }.getOrNull()
 
     fun isStale() = !cacheFile.exists() || System.currentTimeMillis() - cacheFile.lastModified() > 30L * 24 * 3600_000
 
     fun fetch(): MetroNetwork {
-        val req = Request.Builder().url(overpassUrl)
-            .header("User-Agent", OsrmClient.USER_AGENT)
-            .post(FormBody.Builder().add("data", QUERY).build())
-            .build()
-        val body = http.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) throw IOException("Overpass HTTP ${r.code}")
-            r.body?.string() ?: throw IOException("Empty Overpass response")
-        }
+        val body = Overpass.query(QUERY, timeoutSec = 60)
         val net = parse(body)
         if (!net.isEmpty) runCatching { cacheFile.writeText(body) }
         return net

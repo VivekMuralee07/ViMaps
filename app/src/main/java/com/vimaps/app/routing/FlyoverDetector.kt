@@ -22,7 +22,6 @@ data class BridgeLine(val name: String?, val geometry: List<LatLon>, val nodes: 
  */
 class FlyoverDetector(
     private val http: OkHttpClient = OsrmClient.defaultHttp,
-    private val overpassUrl: String = "https://overpass-api.de/api/interpreter",
 ) {
     /** Returns null if Overpass could not be reached, so the caller can use a fallback. */
     fun detectWithOverpass(route: Route): List<Flyover>? {
@@ -58,15 +57,7 @@ class FlyoverDetector(
         sb.append(")").append(roads).append("->.near;\n")
         sb.append(if (route.nodes.isNotEmpty()) "(.on;.near;);" else ".near;").append("\nout body geom;")
 
-        val req = Request.Builder()
-            .url(overpassUrl)
-            .header("User-Agent", OsrmClient.USER_AGENT)
-            .post(FormBody.Builder().add("data", sb.toString()).build())
-            .build()
-        val body = http.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("Overpass HTTP ${resp.code}")
-            resp.body?.string() ?: throw IOException("Empty Overpass response")
-        }
+        val body = com.vimaps.app.data.Overpass.query(sb.toString(), timeoutSec = 60)
         return parseOverpass(body)
     }
 

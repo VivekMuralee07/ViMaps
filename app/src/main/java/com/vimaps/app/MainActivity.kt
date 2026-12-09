@@ -107,6 +107,7 @@ private fun MapHost(vm: MapViewModel, state: com.vimaps.app.ui.UiState) {
             controller = c
             vm.bridgesFromTiles = { c.bridgesFromTiles() }
             vm.tileSearch = { q -> c.searchLoaded(q) }
+            vm.mapCenter = { c.center() }
             c.onUserGesture = { vm.onMapGesture() }
             map.addOnMapClickListener { p ->
                 val at = LatLon(p.latitude, p.longitude)

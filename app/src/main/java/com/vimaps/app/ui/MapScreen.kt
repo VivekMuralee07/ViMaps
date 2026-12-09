@@ -204,6 +204,7 @@ fun MapScreen(
                             Column {
                                 ModeSwitcher(state.mode, actions)
                                 QuickChips(state, actions)
+                                NearbyChips(actions)
                             }
                         }
                     }
@@ -438,7 +439,7 @@ private fun QuickChips(state: UiState, actions: MapActions) {
         "Whitefield" to "Whitefield",
     )
     LazyRow(
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item { Chip(Icons.Filled.Home, if (state.saved.home != null) "Home" else "Set Home", VM.Teal) { actions.onGoSaved(true) } }
@@ -456,6 +457,30 @@ private fun QuickChips(state: UiState, actions: MapActions) {
                     Icon(categoryIcon(place.category), null, tint = categoryColor(place.category), modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(label, style = MaterialTheme.typography.labelMedium, color = VM.Text)
+                }
+            }
+        }
+    }
+}
+
+/** Petrol pumps, EV charging, toilets, food… around you, or the area on screen. */
+@Composable
+private fun NearbyChips(actions: MapActions) {
+    LazyRow(
+        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        items(listOf(com.vimaps.app.data.NearbyCategory.PETROL, com.vimaps.app.data.NearbyCategory.EV, com.vimaps.app.data.NearbyCategory.FOOD,
+            com.vimaps.app.data.NearbyCategory.TOILETS, com.vimaps.app.data.NearbyCategory.ATM, com.vimaps.app.data.NearbyCategory.HOSPITAL,
+            com.vimaps.app.data.NearbyCategory.PHARMACY, com.vimaps.app.data.NearbyCategory.PARKING)) { c ->
+            Glass(shape = RoundedCornerShape(16.dp), elevation = 6.dp) {
+                Row(
+                    Modifier.clickable { actions.onShowNearby(c) }.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(c.emoji, fontSize = 13.sp)
+                    Spacer(Modifier.width(5.dp))
+                    Text(c.label, style = MaterialTheme.typography.labelMedium, color = VM.Text)
                 }
             }
         }

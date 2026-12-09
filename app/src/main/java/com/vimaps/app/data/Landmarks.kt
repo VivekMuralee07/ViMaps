@@ -30,19 +30,13 @@ data class Dome(val centre: LatLon, val radius: Double, val top: Double)
 class LandmarkRepository(
     private val cacheFile: File,
     private val http: OkHttpClient = OsrmClient.defaultHttp,
-    private val overpassUrl: String = "https://overpass-api.de/api/interpreter",
 ) {
     fun cached(): List<LandmarkShape>? = runCatching { cacheFile.takeIf { it.exists() }?.readText()?.let(::parse) }.getOrNull()
 
     fun isStale() = !cacheFile.exists() || System.currentTimeMillis() - cacheFile.lastModified() > 60L * 24 * 3600_000
 
     fun fetch(): List<LandmarkShape> {
-        val req = Request.Builder().url(overpassUrl).header("User-Agent", OsrmClient.USER_AGENT)
-            .post(FormBody.Builder().add("data", QUERY).build()).build()
-        val body = http.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) throw IOException("Overpass HTTP ${r.code}")
-            r.body?.string() ?: throw IOException("Empty Overpass response")
-        }
+        val body = Overpass.query(QUERY, timeoutSec = 60)
         val shapes = parse(body)
         if (shapes.isNotEmpty()) runCatching { cacheFile.writeText(body) }
         return shapes
