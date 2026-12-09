@@ -58,6 +58,10 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 - Each step can be tapped to show it on the map. Rides are drawn in the line's colour, walks as dotted lines.
 - Since 1.0.8, metro rides use BMRCL's published timetable (see below). Walks and buses are estimates. The station order comes from OpenStreetMap, downloaded once and cached.
 
+**New in 1.0.10**
+- **Fix: Nearby searches (food, petrol, …) found nothing.** The public Overpass server (overpass-api.de) now refuses most app traffic ("at capacity" / "banned"), so 1.0.9's retries couldn't help. Nearby places now come from [Photon](https://photon.komoot.io), the OpenStreetMap search service ViMaps already uses for the search box. It lists places of a type around a point, nearest first, in about a second. Cuisine, veg, opening hours, brand and fuel details are still filled in from Overpass when it answers. When it doesn't, the list shows names, types and distances only.
+- Petrol pumps, EV chargers and toilets *along the route* fall back to Photon the same way. Speed limits and speed cameras still need Overpass, so they only appear when it answers.
+
 **New in 1.0.9**
 - **Nearby chips on the main screen:** ⛽ Petrol, 🔌 EV charging, 🍽 Food, 🚻 Toilets, 🏧 ATM, 🏥 Hospitals, 💊 Pharmacy and 🅿️ Parking. They search around you, or around the area on screen if you've moved the map more than 2 km away. Petrol pumps show the brand, CNG/diesel and "24 hours". EV chargers show the operator, socket types and number of points. Toilets show free/paid and wheelchair access. Hospitals show whether they have an emergency department. You can switch category inside the panel, for example from Food to Petrol near your destination.
 - **Fix: "Food near the destination" failed.** All OpenStreetMap lookups went to one free server (overpass-api.de), which allows about 2 requests at a time from one phone. Opening directions already used those slots for flyovers and the along-route search, so the food request was refused. Lookups now share a gateway that limits requests per server, rests a busy server briefly, and falls back to other public servers with the same data (overpass.private.coffee, maps.mail.ru). The panel also has a **Try again** button.
@@ -173,7 +177,7 @@ The MapLibre native GL map can't render inside the JVM screenshot tool. So the s
 | Trip history | On the phone (SharedPreferences) | `data/SavedPlaces.kt` |
 | Metro timetable (all lines) | [bmrcl-gtfs](https://github.com/Vonter/bmrcl-gtfs) (ODbL), from BMRCL's published timetables; bundled, refreshed weekly | `data/MetroTimetable.kt`, `routing/TimetableTrip.kt` |
 | Metro disruption alerts | Community GTFS-Realtime feed ([India_GTFS](https://github.com/reclaimchennai/India_GTFS)), from BMRCL's posts on X; unofficial | `data/MetroAlerts.kt` |
-| Food, petrol, EV, toilets, ATMs, hospitals, pharmacies, parking nearby | Overpass API (OpenStreetMap) | `data/Eats.kt`, `ui/FoodAndTrains.kt` |
+| Food, petrol, EV, toilets, ATMs, hospitals, pharmacies, parking nearby | Photon (OpenStreetMap), details from Overpass when available | `data/Eats.kt`, `ui/FoodAndTrains.kt` |
 | OpenStreetMap lookups (all of the above) | overpass-api.de, with overpass.private.coffee and maps.mail.ru as fallbacks; at most 2 requests per server at a time | `data/Overpass.kt` |
 
 ### Flyover detection

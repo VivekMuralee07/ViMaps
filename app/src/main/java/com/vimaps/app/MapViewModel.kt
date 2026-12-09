@@ -397,7 +397,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         send(MapCommand.ShowEats(emptyList()))
         eatsJob?.cancel()
         eatsJob = viewModelScope.launch {
-            val r = withContext(Dispatchers.IO) { runCatching { eatsClient.fetch(ui.centre, ui.category.radii.last(), ui.category) } }
+            val radius = ui.category.radii.last()
+            val r = withContext(Dispatchers.IO) { runCatching { eatsClient.find(ui.centre, radius, ui.category) } }
             _state.update { st ->
                 val e = st.eats?.takeIf { it.category == ui.category && it.centre == ui.centre } ?: return@update st
                 r.fold(
@@ -408,6 +409,15 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
                             else "Couldn't load places. Check your internet connection, then tap Try again."))
                     },
                 )
+            }
+            showEatMarkers()
+            // Then fill in cuisine, hours, veg, brand… when an Overpass server answers.
+            val basic = r.getOrNull() ?: return@launch
+            if (eatsClient.cached(ui.centre, radius, ui.category) != null && basic.any { it.hours != null || it.cuisine.isNotEmpty() || it.details.isNotEmpty() }) return@launch
+            val rich = withContext(Dispatchers.IO) { eatsClient.details(basic, ui.centre, radius, ui.category) } ?: return@launch
+            _state.update { st ->
+                val e = st.eats?.takeIf { it.category == ui.category && it.centre == ui.centre } ?: return@update st
+                st.copy(eats = e.copy(all = rich))
             }
             showEatMarkers()
         }

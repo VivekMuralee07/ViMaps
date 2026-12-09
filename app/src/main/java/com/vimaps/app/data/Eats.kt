@@ -1,7 +1,7 @@
 package com.vimaps.app.data
 
 import com.vimaps.app.routing.Geo
-import okhttp3.FormBody
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -38,6 +38,19 @@ enum class NearbyCategory(val label: String, val title: String, val emoji: Strin
     HOSPITAL("Hospitals", "Hospitals & clinics", "🏥", listOf(1000, 3000)),
     PHARMACY("Pharmacy", "Pharmacies", "💊", listOf(500, 1000)),
     PARKING("Parking", "Parking", "🅿️", listOf(500, 1000));
+
+    /** Photon osm_tag filters, one request per group (Photon returns at most 50 per request). */
+    val photonGroups: List<List<String>> get() = when (this) {
+        FOOD -> listOf(listOf("amenity:restaurant"), listOf("amenity:cafe", "amenity:fast_food", "amenity:food_court"),
+            listOf("shop:bakery", "shop:confectionery", "shop:pastry", "shop:beverages", "amenity:ice_cream"))
+        PETROL -> listOf(listOf("amenity:fuel"))
+        EV -> listOf(listOf("amenity:charging_station"))
+        TOILETS -> listOf(listOf("amenity:toilets"))
+        ATM -> listOf(listOf("amenity:atm"), listOf("amenity:bank"))
+        HOSPITAL -> listOf(listOf("amenity:hospital", "healthcare:hospital"), listOf("amenity:clinic", "amenity:doctors", "healthcare:clinic"))
+        PHARMACY -> listOf(listOf("amenity:pharmacy", "shop:chemist"))
+        PARKING -> listOf(listOf("amenity:parking", "amenity:motorcycle_parking"))
+    }
 
     /** Overpass filters (without the area), one per line. */
     val filters: List<String> get() = when (this) {
@@ -79,17 +92,65 @@ data class Eatery(
 
 /** Places of a [NearbyCategory] around a point from OpenStreetMap (Overpass). No ratings or reviews: OSM has none. */
 class EatsClient(
-    private val http: OkHttpClient = OkHttpClient.Builder().callTimeout(45, TimeUnit.SECONDS).build(),
+    private val http: OkHttpClient = com.vimaps.app.routing.OsrmClient.defaultHttp,
+    private val photonUrl: String = "https://photon.komoot.io/reverse",
 ) {
     private val cache = LinkedHashMap<String, Pair<Long, List<Eatery>>>()
+    private fun key(centre: LatLon, radius: Int, category: NearbyCategory) =
+        String.format(java.util.Locale.US, "%s,%.4f,%.4f,%d", category.name, centre.lat, centre.lon, radius)
 
-    fun fetch(centre: LatLon, radius: Int = 1000, category: NearbyCategory = NearbyCategory.FOOD): List<Eatery> {
-        val key = String.format(java.util.Locale.US, "%s,%.4f,%.4f,%d", category.name, centre.lat, centre.lon, radius)
-        synchronized(cache) { cache[key] }?.let { (t, l) -> if (System.currentTimeMillis() - t < 30 * 60_000) return l }
-        val body = Overpass.query(query(centre, radius, category), timeoutSec = 45)
-        val list = parse(body, centre)
-        synchronized(cache) { cache[key] = System.currentTimeMillis() to list }
-        return list
+    /** Cached result (with details) from the last 30 minutes, if any. */
+    fun cached(centre: LatLon, radius: Int, category: NearbyCategory): List<Eatery>? =
+        synchronized(cache) { cache[key(centre, radius, category)] }?.takeIf { System.currentTimeMillis() - it.first < 30 * 60_000 }?.second
+
+    /**
+     * Finds places quickly from Photon (komoot's OpenStreetMap search, which can list places of a
+     * type around a point). Falls back to Overpass if Photon is unreachable.
+     */
+    fun find(centre: LatLon, radius: Int, category: NearbyCategory): List<Eatery> {
+        cached(centre, radius, category)?.let { return it }
+        val photon = runCatching {
+            // One request per group: Photon returns at most 50 per request, nearest first.
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(category.photonGroups.size)
+            try {
+                category.photonGroups.map { tags -> pool.submit<String> { photon(centre, radius, tags) } }
+                    .map { parsePhoton(it.get(), centre) }.flatten()
+            } finally { pool.shutdown() }
+        }
+        photon.getOrNull()?.let { list -> return tidy(list).filter { it.distance <= radius * 1.05 } }
+        // Photon down: try Overpass once (it is often overloaded).
+        val body = Overpass.query(query(centre, radius, category), timeoutSec = 30, rounds = 1)
+        return parse(body, centre).also { remember(centre, radius, category, it) }
+    }
+
+    /**
+     * Cuisine, veg, opening hours, phone, brand… from Overpass, merged into [list]. Null if no
+     * Overpass server answered in time; the basic list stays as it is then.
+     */
+    fun details(list: List<Eatery>, centre: LatLon, radius: Int, category: NearbyCategory): List<Eatery>? {
+        val body = runCatching { Overpass.query(query(centre, radius, category), timeoutSec = 25, rounds = 1) }.getOrNull() ?: return null
+        val rich = runCatching { parse(body, centre) }.getOrNull() ?: return null
+        val byId = rich.associateBy { it.id }
+        val merged = list.map { byId[it.id] ?: it } + rich.filter { r -> list.none { it.id == r.id } }
+        return tidy(merged).also { remember(centre, radius, category, it) }
+    }
+
+    private fun remember(centre: LatLon, radius: Int, category: NearbyCategory, list: List<Eatery>) =
+        synchronized(cache) { cache[key(centre, radius, category)] = System.currentTimeMillis() to list }
+
+    private fun photon(centre: LatLon, radius: Int, tags: List<String>): String {
+        val url = photonUrl.toHttpUrl().newBuilder()
+            .addQueryParameter("lat", String.format(java.util.Locale.US, "%.6f", centre.lat))
+            .addQueryParameter("lon", String.format(java.util.Locale.US, "%.6f", centre.lon))
+            .addQueryParameter("radius", String.format(java.util.Locale.US, "%.2f", radius / 1000.0))
+            .addQueryParameter("limit", "50")
+            .apply { tags.forEach { addQueryParameter("osm_tag", it) } }
+            .build()
+        val req = Request.Builder().url(url).header("User-Agent", com.vimaps.app.routing.OsrmClient.USER_AGENT).build()
+        return http.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) throw IOException("Photon HTTP ${r.code}")
+            r.body?.string() ?: throw IOException("Empty Photon response")
+        }
     }
 
     companion object {
@@ -97,6 +158,31 @@ class EatsClient(
             val a = String.format(java.util.Locale.US, "around:%d,%.6f,%.6f", radius, c.lat, c.lon)
             return "[out:json][timeout:30];\n(\n" + category.filters.joinToString("") { "  nwr($a)$it;\n" } + ");\nout center tags 300;"
         }
+
+        /** Photon GeoJSON → the same shape as Overpass elements, then the shared parser. */
+        fun parsePhoton(json: String, centre: LatLon): List<Eatery> {
+            val feats = JSONObject(json).optJSONArray("features") ?: return emptyList()
+            val els = org.json.JSONArray()
+            for (i in 0 until feats.length()) {
+                val f = feats.getJSONObject(i)
+                val pr = f.optJSONObject("properties") ?: continue
+                val c = f.optJSONObject("geometry")?.optJSONArray("coordinates") ?: continue
+                val tags = JSONObject()
+                pr.optString("osm_key").takeIf { it.isNotEmpty() }?.let { tags.put(it, pr.optString("osm_value")) }
+                pr.optString("name").takeIf { it.isNotEmpty() }?.let { tags.put("name", it) }
+                pr.optString("housenumber").takeIf { it.isNotEmpty() }?.let { tags.put("addr:housenumber", it) }
+                pr.optString("street").takeIf { it.isNotEmpty() }?.let { tags.put("addr:street", it) }
+                (pr.optString("locality").ifEmpty { pr.optString("district") }).takeIf { it.isNotEmpty() }?.let { tags.put("addr:suburb", it) }
+                els.put(JSONObject().put("type", when (pr.optString("osm_type")) { "W" -> "way"; "R" -> "relation"; else -> "node" })
+                    .put("id", pr.optLong("osm_id")).put("lat", c.getDouble(1)).put("lon", c.getDouble(0)).put("tags", tags))
+            }
+            return parse(JSONObject().put("elements", els).toString(), centre)
+        }
+
+        /** Nearest first, one entry per outlet. */
+        fun tidy(list: List<Eatery>): List<Eatery> =
+            list.distinctBy { it.id }.sortedBy { it.distance }
+                .distinctBy { it.name.lowercase() to (it.location.lat * 2000).toInt() to (it.location.lon * 2000).toInt() }
 
         fun parse(json: String, centre: LatLon): List<Eatery> {
             val els = JSONObject(json).optJSONArray("elements") ?: return emptyList()
