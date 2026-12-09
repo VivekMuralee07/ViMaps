@@ -191,7 +191,7 @@ internal fun EatsPanel(state: UiState, actions: MapActions) {
             Spacer(Modifier.height(10.dp))
             val shown = e.shown
             when {
-                e.loading -> {
+                e.loading && shown.isEmpty() -> {
                     val p = pulse(900)
                     Text(if (e.category == com.vimaps.app.data.NearbyCategory.FOOD) "Finding places to eat…" else "Finding ${e.category.title.lowercase()}…", color = VM.Text.copy(alpha = 0.5f + 0.5f * p), style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(vertical = 16.dp))

@@ -28,6 +28,7 @@ import com.vimaps.app.data.LatLon
 import com.vimaps.app.map.MapController
 import com.vimaps.app.map.StyleRepository
 import com.vimaps.app.ui.MapScreen
+import com.vimaps.app.ui.Sheet
 import com.vimaps.app.ui.theme.ViMapsTheme
 import org.maplibre.android.MapLibre
 import org.maplibre.android.maps.MapView
@@ -59,6 +60,11 @@ private fun MapHost(vm: MapViewModel, state: com.vimaps.app.ui.UiState) {
     var controller by remember { mutableStateOf<MapController?>(null) }
     var styleLoaded by remember { mutableStateOf(false) }
     var introPlayed by remember { mutableStateOf(false) }
+    // Opening on your location: done once per launch (and again on returning to the app),
+    // unless you've already moved the map yourself.
+    var centredOnMe by remember { mutableStateOf(false) }
+    var userMoved by remember { mutableStateOf(false) }
+    var wasStopped by remember { mutableStateOf(false) }
     var following by remember { mutableStateOf(false) }
 
     val mapView = remember {
@@ -88,10 +94,14 @@ private fun MapHost(vm: MapViewModel, state: com.vimaps.app.ui.UiState) {
     DisposableEffect(lifecycle) {
         val obs = LifecycleEventObserver { _, e ->
             when (e) {
-                Lifecycle.Event.ON_START -> mapView.onStart()
+                Lifecycle.Event.ON_START -> {
+                    mapView.onStart()
+                    // Back in the app on the plain map: go to where you are now.
+                    if (wasStopped && vm.state.value.sheet == Sheet.NONE) { centredOnMe = false; userMoved = false }
+                }
                 Lifecycle.Event.ON_RESUME -> mapView.onResume()
                 Lifecycle.Event.ON_PAUSE -> mapView.onPause()
-                Lifecycle.Event.ON_STOP -> mapView.onStop()
+                Lifecycle.Event.ON_STOP -> { mapView.onStop(); wasStopped = true }
                 else -> Unit
             }
         }
@@ -109,7 +119,7 @@ private fun MapHost(vm: MapViewModel, state: com.vimaps.app.ui.UiState) {
             vm.bridgesFromTiles = { c.bridgesFromTiles() }
             vm.tileSearch = { q -> c.searchLoaded(q) }
             vm.mapCenter = { c.center() }
-            c.onUserGesture = { vm.onMapGesture() }
+            c.onUserGesture = { userMoved = true; vm.onMapGesture() }
             map.addOnMapClickListener { p ->
                 val at = LatLon(p.latitude, p.longitude)
                 val screen = map.projection.toScreenLocation(p)
@@ -168,7 +178,20 @@ private fun MapHost(vm: MapViewModel, state: com.vimaps.app.ui.UiState) {
         val c = controller ?: return@LaunchedEffect
         if (!splashShowing && styleLoaded && !introPlayed) {
             introPlayed = true
-            c.playIntro(Bengaluru.introStart, Bengaluru.home)
+            val me = vm.state.value.myLocation
+            if (me != null) centredOnMe = true
+            c.playIntro(Bengaluru.introStart, me?.let { myCamera(it) } ?: Bengaluru.home)
+        }
+    }
+
+    // GPS answered after the intro started (or you came back to the app): fly to your location.
+    val haveFix = state.myLocation != null
+    LaunchedEffect(controller, introPlayed, haveFix, centredOnMe) {
+        val c = controller ?: return@LaunchedEffect
+        val me = vm.state.value.myLocation ?: return@LaunchedEffect
+        if (introPlayed && !centredOnMe && !userMoved && vm.state.value.sheet == Sheet.NONE) {
+            centredOnMe = true
+            c.flyTo(myCamera(me))
         }
     }
 
@@ -195,3 +218,6 @@ private fun MapHost(vm: MapViewModel, state: com.vimaps.app.ui.UiState) {
 
     AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
 }
+
+/** The camera on your own location: close in and tilted, like the Locate button. */
+internal fun myCamera(p: LatLon) = com.vimaps.app.data.CameraSpec(p, 16.6, 60.0, 0.0)
