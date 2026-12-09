@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Soft teal halo under the puck. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="54dp" android:height="54dp" android:viewportWidth="54" android:viewportHeight="54">
+    <path android:fillColor="#382EE6C5" android:pathData="M27,27m-26,0a26,26 0,1 1,52 0a26,26 0,1 1,-52 0" />
+    <path android:fillColor="#00000000" android:strokeColor="#662EE6C5" android:strokeWidth="1.5"
+        android:pathData="M27,27m-25,0a25,25 0,1 1,50 0a25,25 0,1 1,-50 0" />
+</vector>

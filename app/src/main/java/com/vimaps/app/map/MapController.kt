@@ -55,6 +55,9 @@ import org.maplibre.android.style.layers.PropertyFactory.iconSize
 import org.maplibre.android.style.layers.PropertyFactory.lineBlur
 import org.maplibre.android.style.layers.PropertyFactory.lineCap
 import org.maplibre.android.style.layers.PropertyFactory.lineColor
+import org.maplibre.android.style.layers.PropertyFactory.iconRotate
+import org.maplibre.android.style.layers.PropertyFactory.iconRotationAlignment
+import org.maplibre.android.style.layers.PropertyFactory.iconPitchAlignment
 import org.maplibre.android.style.layers.PropertyFactory.lineDasharray
 import org.maplibre.android.style.layers.PropertyFactory.lineGradient
 import org.maplibre.android.style.layers.PropertyFactory.lineJoin
@@ -115,12 +118,13 @@ class MapController(private val context: Context, val map: MapLibreMap) {
             setCompassMargins(0, 260, 36, 0)
             // Keep the (required) MapLibre logo and data attribution visible above the bottom cards.
             val px = context.resources.displayMetrics.density
-            isLogoEnabled = true
+            // The MapLibre logo is optional (BSD licence) and sat in the middle of the map, under the
+            // chips. The OpenStreetMap / imagery attribution stays: a small (i) on the right edge,
+            // below the map buttons, and in full in About.
+            isLogoEnabled = false
             isAttributionEnabled = true
-            logoGravity = android.view.Gravity.TOP or android.view.Gravity.START
-            attributionGravity = android.view.Gravity.TOP or android.view.Gravity.START
-            setLogoMargins((16 * px).toInt(), (200 * px).toInt(), 0, 0)
-            setAttributionMargins((110 * px).toInt(), (200 * px).toInt(), 0, 0)
+            attributionGravity = android.view.Gravity.TOP or android.view.Gravity.END
+            setAttributionMargins(0, (410 * px).toInt(), (24 * px).toInt(), 0)
             isRotateGesturesEnabled = true
             isTiltGesturesEnabled = true
         }
@@ -178,6 +182,10 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         )))
 
         style.addSource(GeoJsonSource(SRC_ROUTE, GeoJsonOptions().withLineMetrics(true)))
+        style.addSource(GeoJsonSource(SRC_ROUTE_DONE))
+        style.addSource(GeoJsonSource(SRC_MANEUVER))
+        style.addSource(GeoJsonSource(SRC_MANEUVER_HEAD))
+        style.addImage(IMG_ARROWHEAD, arrowHead())
         style.addSource(GeoJsonSource(SRC_FLYOVER_LINE))
         style.addSource(GeoJsonSource(SRC_FLYOVER_3D))
         style.addSource(GeoJsonSource(SRC_BELOW))
@@ -195,6 +203,24 @@ class MapController(private val context: Context, val map: MapLibreMap) {
             lineColor("#06172B"), lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(10, 6f), Expression.stop(18, 20f))),
             lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND), lineOpacity(0.85f),
         )
+        // Already-driven part of the route while navigating: thin and faded.
+        val routeDone = LineLayer(L_ROUTE_DONE, SRC_ROUTE_DONE).withProperties(
+            lineColor("#8A94A8"), lineOpacity(0.55f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
+            lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(10, 2.5f), Expression.stop(18, 8f))),
+        )
+        val arrowWidth = Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(14, 4f), Expression.stop(18, 13f))
+        val maneuverCasing = LineLayer(L_MANEUVER_CASING, SRC_MANEUVER).withProperties(
+            lineColor("#0B3D33"), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
+            lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(14, 7f), Expression.stop(18, 19f))),
+        ).also { it.minZoom = 14f }
+        val maneuverLine = LineLayer(L_MANEUVER, SRC_MANEUVER).withProperties(
+            lineColor("#FFFFFF"), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND), lineWidth(arrowWidth),
+        ).also { it.minZoom = 14f }
+        val maneuverHead = SymbolLayer(L_MANEUVER_HEAD, SRC_MANEUVER_HEAD).withProperties(
+            iconImage(IMG_ARROWHEAD), iconRotate(get("bearing")), iconAllowOverlap(true), iconIgnorePlacement(true),
+            iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP), iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
+            iconSize(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(14, 0.35f), Expression.stop(18, 1.1f))),
+        ).also { it.minZoom = 14f }
         val line = LineLayer(L_ROUTE, SRC_ROUTE).withProperties(
             lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(10, 3.5f), Expression.stop(18, 13f))),
             lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
@@ -275,10 +301,15 @@ class MapController(private val context: Context, val map: MapLibreMap) {
             style.addLayerBelow(glow, labelsAbove)
             style.addLayerAbove(casing, L_ROUTE_GLOW)
             style.addLayerAbove(line, L_ROUTE_CASING)
+            style.addLayerBelow(routeDone, L_ROUTE_GLOW)
         } else {
             style.addLayer(metroCasing); style.addLayer(metroLine); style.addLayer(altsCasing); style.addLayer(alts)
-            style.addLayer(glow); style.addLayer(casing); style.addLayer(line)
+            style.addLayer(routeDone); style.addLayer(glow); style.addLayer(casing); style.addLayer(line)
         }
+        // The next turn as a white arrow painted on the road (driving and walking navigation).
+        style.addLayerAbove(maneuverCasing, L_ROUTE)
+        style.addLayerAbove(maneuverLine, L_MANEUVER_CASING)
+        style.addLayerAbove(maneuverHead, L_MANEUVER)
         style.addLayer(metroStations)
         style.addLayer(metroLabels)
         style.addLayer(landmarks)
@@ -720,6 +751,9 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         pts += Feature.fromGeometry(Point.fromLngLat(plan.destination.lon, plan.destination.lat)).also { it.addStringProperty("icon", IMG_DEST) }
         style.getSourceAs<GeoJsonSource>(SRC_POINTS)?.setGeoJson(FeatureCollection.fromFeatures(pts))
 
+        listOf(SRC_ROUTE_DONE, SRC_MANEUVER, SRC_MANEUVER_HEAD).forEach {
+            style.getSourceAs<GeoJsonSource>(it)?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+        }
         val routeSrc = style.getSourceAs<GeoJsonSource>(SRC_ROUTE) ?: return
         routeAnim?.cancel()
         if (fit) fitRoute(plan, alternatives)
@@ -742,13 +776,46 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         }
     }
 
+    /**
+     * Navigation progress: the route ahead stays coloured, the part already covered fades, and
+     * the next turn (when it's a real turn within 600 m) gets an arrow painted on the road.
+     */
+    fun showProgress(travelled: Double, turnAt: Double?) {
+        val plan = currentPlan ?: return
+        val style = map.style ?: return
+        if (!styleReady) return
+        routeAnim?.cancel()
+        val g = plan.route.geometry
+        val cum = plan.route.cumulative
+        val total = cum.last()
+        val t = travelled.coerceIn(0.0, total)
+        style.getSourceAs<GeoJsonSource>(SRC_ROUTE)?.setGeoJson(Feature.fromGeometry(Geo.slice(g, cum, t, total + 1).toLineString()))
+        style.getSourceAs<GeoJsonSource>(SRC_ROUTE_DONE)?.setGeoJson(
+            if (t < 5) FeatureCollection.fromFeatures(emptyList()) else FeatureCollection.fromFeature(Feature.fromGeometry(Geo.slice(g, cum, 0.0, t).toLineString())),
+        )
+        val arrow = turnAt?.takeIf { it - t in 0.0..600.0 }?.let { at ->
+            Geo.slice(g, cum, (at - 30).coerceAtLeast(t), (at + 22).coerceAtMost(total)).takeIf { it.size >= 2 }
+        }
+        if (arrow == null) {
+            style.getSourceAs<GeoJsonSource>(SRC_MANEUVER)?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+            style.getSourceAs<GeoJsonSource>(SRC_MANEUVER_HEAD)?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+            return
+        }
+        val tip = arrow.last()
+        val back = arrow.lastOrNull { Geo.distance(it, tip) > 3 } ?: arrow.first()
+        style.getSourceAs<GeoJsonSource>(SRC_MANEUVER)?.setGeoJson(Feature.fromGeometry(arrow.toLineString()))
+        style.getSourceAs<GeoJsonSource>(SRC_MANEUVER_HEAD)?.setGeoJson(
+            Feature.fromGeometry(Point.fromLngLat(tip.lon, tip.lat)).also { it.addNumberProperty("bearing", Geo.bearing(back, tip)) },
+        )
+    }
+
     fun clearRoute() {
         currentPlan = null
         altPlans = emptyList()
         routeAnim?.cancel(); flyAnim?.cancel(); pulseAnim?.cancel()
         val style = map.style ?: return
         currentExtras = null
-        listOf(SRC_ROUTE, SRC_ALTS, SRC_EXTRAS, SRC_FLYOVER_LINE, SRC_FLYOVER_3D, SRC_BELOW, SRC_POINTS, SRC_FOCUS).forEach {
+        listOf(SRC_ROUTE, SRC_ROUTE_DONE, SRC_MANEUVER, SRC_MANEUVER_HEAD, SRC_ALTS, SRC_EXTRAS, SRC_FLYOVER_LINE, SRC_FLYOVER_3D, SRC_BELOW, SRC_POINTS, SRC_FOCUS).forEach {
             style.getSourceAs<GeoJsonSource>(it)?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
         }
     }
@@ -846,7 +913,15 @@ class MapController(private val context: Context, val map: MapLibreMap) {
                     .useDefaultLocationEngine(false)
                     .locationComponentOptions(
                         LocationComponentOptions.builder(context)
-                            .foregroundTintColor(Color.parseColor("#2EE6C5"))
+                            // A real navigation arrow while following (GPS mode); a dot with a
+                            // heading notch otherwise; both over a soft teal halo.
+                            .gpsDrawable(com.vimaps.app.R.drawable.vm_puck_nav)
+                            .foregroundDrawable(com.vimaps.app.R.drawable.vm_puck_dot)
+                            .foregroundDrawableStale(com.vimaps.app.R.drawable.vm_puck_dot)
+                            .bearingDrawable(com.vimaps.app.R.drawable.vm_puck_heading)
+                            .backgroundDrawable(com.vimaps.app.R.drawable.vm_puck_halo)
+                            .backgroundDrawableStale(com.vimaps.app.R.drawable.vm_puck_halo)
+                            .elevation(0f)
                             .accuracyColor(Color.parseColor("#2EE6C5"))
                             .accuracyAlpha(0.15f)
                             .pulseEnabled(true)
@@ -922,6 +997,19 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         return bmp
     }
 
+    /** White arrowhead pointing north (rotated per turn), with a dark-teal outline. */
+    private fun arrowHead(): Bitmap {
+        val s = dp(36f).toInt()
+        val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp); val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val tri = Path().apply { moveTo(s * 0.5f, s * 0.08f); lineTo(s * 0.92f, s * 0.86f); lineTo(s * 0.08f, s * 0.86f); close() }
+        p.color = Color.parseColor("#0B3D33"); p.style = Paint.Style.STROKE; p.strokeWidth = dp(3f); p.strokeJoin = Paint.Join.ROUND
+        c.drawPath(tri, p)
+        p.style = Paint.Style.FILL; p.color = Color.WHITE
+        c.drawPath(tri, p)
+        return bmp
+    }
+
     private fun originDot(): Bitmap {
         val s = dp(28f).toInt()
         val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
@@ -976,6 +1064,14 @@ class MapController(private val context: Context, val map: MapLibreMap) {
 
     companion object {
         private const val SRC_ROUTE = "vm-route"
+        private const val SRC_ROUTE_DONE = "vm-route-done"
+        private const val L_ROUTE_DONE = "vm-route-done"
+        private const val SRC_MANEUVER = "vm-maneuver"
+        private const val L_MANEUVER = "vm-maneuver"
+        private const val L_MANEUVER_CASING = "vm-maneuver-casing"
+        private const val SRC_MANEUVER_HEAD = "vm-maneuver-head"
+        private const val L_MANEUVER_HEAD = "vm-maneuver-head"
+        private const val IMG_ARROWHEAD = "vm-arrowhead"
         private const val SRC_FLYOVER_LINE = "vm-flyover-line"
         private const val SRC_FLYOVER_3D = "vm-flyover-3d"
         private const val SRC_BELOW = "vm-below"
