@@ -422,6 +422,9 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         return com.vimaps.app.data.Place(best.second, describe(f), where, categoryOf(f))
     }
 
+    /** Where the map is looking. */
+    fun center(): LatLon? = map.cameraPosition.target?.let { LatLon(it.latitude, it.longitude) }
+
     /** Instant, offline search over everything named in the map tiles already loaded on the phone. */
     fun searchLoaded(query: String, limit: Int = 5): List<com.vimaps.app.data.Place> {
         val q = query.trim().lowercase()

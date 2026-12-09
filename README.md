@@ -7,9 +7,9 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 |---|---|---|---|---|---|
 | ![](docs/screenshots/0_splash.png) | ![](docs/screenshots/1_opening_photo_3d.png) | ![](docs/screenshots/2_opening_city_3d.png) | ![](docs/screenshots/3_opening_night_3d.png) | ![](docs/screenshots/4_route_flyover.png) | ![](docs/screenshots/5_tapped_place.png) |
 
-| Route options | Metro directions | Next trains at a station | Food nearby | Metro navigation | Full-screen 3D preview | Saved places | Driving: lanes, speed, camera | Arrived | Settings & offline map | Trip history |
-|---|---|---|---|---|---|---|---|---|---|---|
-| ![](docs/screenshots/8_route_options.png) | ![](docs/screenshots/13_metro_directions.png) | ![](docs/screenshots/17_station_next_trains.png) | ![](docs/screenshots/18_food_nearby.png) | ![](docs/screenshots/15_metro_navigating.png) | ![](docs/screenshots/14_3d_preview_full_screen.png) | ![](docs/screenshots/9_saved_places.png) | ![](docs/screenshots/10_navigating.png) | ![](docs/screenshots/11_arrived.png) | ![](docs/screenshots/12_settings_offline.png) | ![](docs/screenshots/16_trip_history.png) |
+| Route options | Metro directions | Next trains at a station | Food nearby | Petrol & more nearby | Metro navigation | Full-screen 3D preview | Saved places | Driving: lanes, speed, camera | Arrived | Settings & offline map | Trip history |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| ![](docs/screenshots/8_route_options.png) | ![](docs/screenshots/13_metro_directions.png) | ![](docs/screenshots/17_station_next_trains.png) | ![](docs/screenshots/18_food_nearby.png) | ![](docs/screenshots/19_nearby_petrol.png) | ![](docs/screenshots/15_metro_navigating.png) | ![](docs/screenshots/14_3d_preview_full_screen.png) | ![](docs/screenshots/9_saved_places.png) | ![](docs/screenshots/10_navigating.png) | ![](docs/screenshots/11_arrived.png) | ![](docs/screenshots/12_settings_offline.png) | ![](docs/screenshots/16_trip_history.png) |
 
 ## Features
 
@@ -57,6 +57,10 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 - If no station is within about 1.5 km, it suggests an auto or cab for that part instead. For short trips it says walking is quicker.
 - Each step can be tapped to show it on the map. Rides are drawn in the line's colour, walks as dotted lines.
 - Since 1.0.8, metro rides use BMRCL's published timetable (see below). Walks and buses are estimates. The station order comes from OpenStreetMap, downloaded once and cached.
+
+**New in 1.0.9**
+- **Nearby chips on the main screen:** ⛽ Petrol, 🔌 EV charging, 🍽 Food, 🚻 Toilets, 🏧 ATM, 🏥 Hospitals, 💊 Pharmacy and 🅿️ Parking. They search around you, or around the area on screen if you've moved the map more than 2 km away. Petrol pumps show the brand, CNG/diesel and "24 hours". EV chargers show the operator, socket types and number of points. Toilets show free/paid and wheelchair access. Hospitals show whether they have an emergency department. You can switch category inside the panel, for example from Food to Petrol near your destination.
+- **Fix: "Food near the destination" failed.** All OpenStreetMap lookups went to one free server (overpass-api.de), which allows about 2 requests at a time from one phone. Opening directions already used those slots for flyovers and the along-route search, so the food request was refused. Lookups now share a gateway that limits requests per server, rests a busy server briefly, and falls back to other public servers with the same data (overpass.private.coffee, maps.mail.ru). The panel also has a **Try again** button.
 
 **New in 1.0.8**
 - **Next trains at every metro station.** Tap any Namma Metro station (Purple, Green, Yellow and Pink lines) to see the next three trains in each direction, minutes to the next one, and that day's first and last train. Short-turn trains show where they end, e.g. "(Peenya Industry)".
@@ -169,7 +173,8 @@ The MapLibre native GL map can't render inside the JVM screenshot tool. So the s
 | Trip history | On the phone (SharedPreferences) | `data/SavedPlaces.kt` |
 | Metro timetable (all lines) | [bmrcl-gtfs](https://github.com/Vonter/bmrcl-gtfs) (ODbL), from BMRCL's published timetables; bundled, refreshed weekly | `data/MetroTimetable.kt`, `routing/TimetableTrip.kt` |
 | Metro disruption alerts | Community GTFS-Realtime feed ([India_GTFS](https://github.com/reclaimchennai/India_GTFS)), from BMRCL's posts on X; unofficial | `data/MetroAlerts.kt` |
-| Food nearby | Overpass API (OpenStreetMap) | `data/Eats.kt`, `ui/FoodAndTrains.kt` |
+| Food, petrol, EV, toilets, ATMs, hospitals, pharmacies, parking nearby | Overpass API (OpenStreetMap) | `data/Eats.kt`, `ui/FoodAndTrains.kt` |
+| OpenStreetMap lookups (all of the above) | overpass-api.de, with overpass.private.coffee and maps.mail.ru as fallbacks; at most 2 requests per server at a time | `data/Overpass.kt` |
 
 ### Flyover detection
 

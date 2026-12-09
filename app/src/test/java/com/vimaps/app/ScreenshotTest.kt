@@ -247,7 +247,24 @@ class ScreenshotTest {
         val list = com.vimaps.app.data.EatsClient.parse(json, c)
         shot("18_food_nearby", "city_3d",
             UiState(showSplash = false, mode = MapMode.CITY_3D, sheet = Sheet.PLACE, selectedPlace = Bengaluru.places.first { it.name == "Vidhana Soudha" },
-                eats = com.vimaps.app.ui.EatsUi("Vidhana Soudha", c, 500, list, loading = false, selectedId = list.first().id,
+                eats = com.vimaps.app.ui.EatsUi("Vidhana Soudha", c, 500, all = list, loading = false, selectedId = list.first().id,
                     at = java.time.LocalDateTime.of(2026, 12, 8, 13, 0))))
+    }
+
+    @Test fun nearbyPetrol() {
+        val c = Bengaluru.places.first { it.name == "Electronic City" }.location
+        val json = """
+            {"elements":[
+              {"type":"node","id":1,"lat":${c.lat + 0.004},"lon":${c.lon + 0.002},"tags":{"amenity":"fuel","brand":"Indian Oil","fuel:diesel":"yes","fuel:cng":"yes","opening_hours":"24/7"}},
+              {"type":"node","id":2,"lat":${c.lat - 0.007},"lon":${c.lon + 0.006},"tags":{"amenity":"fuel","brand":"Bharat Petroleum","fuel:diesel":"yes","opening_hours":"Mo-Su 06:00-22:00"}},
+              {"type":"node","id":3,"lat":${c.lat + 0.010},"lon":${c.lon - 0.009},"tags":{"amenity":"fuel","brand":"Shell","fuel:diesel":"yes"}},
+              {"type":"node","id":4,"lat":${c.lat - 0.013},"lon":${c.lon - 0.004},"tags":{"amenity":"fuel","brand":"HP","opening_hours":"24/7"}}
+            ]}
+        """.trimIndent()
+        val list = com.vimaps.app.data.EatsClient.parse(json, c)
+        shot("19_nearby_petrol", "city_3d",
+            UiState(showSplash = false, mode = MapMode.CITY_3D,
+                eats = com.vimaps.app.ui.EatsUi("you", c, 2000, com.vimaps.app.data.NearbyCategory.PETROL, all = list, loading = false,
+                    at = java.time.LocalDateTime.of(2026, 12, 9, 13, 0))))
     }
 }

@@ -38,18 +38,10 @@ data class RouteExtras(
  */
 class RouteExtrasClient(
     private val http: OkHttpClient = OsrmClient.defaultHttp,
-    private val overpassUrl: String = "https://overpass-api.de/api/interpreter",
 ) {
     fun fetch(route: Route): RouteExtras {
         if (route.geometry.size < 2) return RouteExtras()
-        val req = Request.Builder().url(overpassUrl)
-            .header("User-Agent", OsrmClient.USER_AGENT)
-            .post(FormBody.Builder().add("data", query(route)).build())
-            .build()
-        val body = http.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) throw IOException("Overpass HTTP ${r.code}")
-            r.body?.string() ?: throw IOException("Empty Overpass response")
-        }
+        val body = com.vimaps.app.data.Overpass.query(query(route), timeoutSec = 60)
         return parse(body, route)
     }
 

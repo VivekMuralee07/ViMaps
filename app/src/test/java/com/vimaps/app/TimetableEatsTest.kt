@@ -165,3 +165,47 @@ class EatsTest {
         assertNull(OpeningHours.isOpen("sunrise-sunset", tue1pm))
     }
 }
+
+class NearbyTest {
+    private val centre = LatLon(12.9716, 77.5946)
+
+    @Test
+    fun parsesPetrolEvToiletsAndBuildsQueries() {
+        val json = """
+            {"elements":[
+              {"type":"node","id":1,"lat":12.9730,"lon":77.5950,"tags":{"amenity":"fuel","brand":"Indian Oil","fuel:cng":"yes","opening_hours":"24/7"}},
+              {"type":"node","id":2,"lat":12.9760,"lon":77.5990,"tags":{"amenity":"charging_station","operator":"Tata Power","socket:type2":"2","socket:ccs":"1","capacity":"3"}},
+              {"type":"way","id":3,"center":{"lat":12.9718,"lon":77.5948},"tags":{"amenity":"toilets","fee":"no","wheelchair":"yes"}},
+              {"type":"node","id":4,"lat":12.9720,"lon":77.5940,"tags":{"amenity":"hospital","name":"City Hospital","emergency":"yes"}},
+              {"type":"node","id":5,"lat":12.9722,"lon":77.5944,"tags":{"amenity":"atm","operator":"SBI"}}
+            ]}
+        """.trimIndent()
+        val l = EatsClient.parse(json, centre)
+        assertEquals(5, l.size)
+        val byKind = l.associateBy { it.kind }
+        assertEquals("Indian Oil petrol pump", byKind[EatKind.FUEL]!!.name)
+        assertTrue(byKind[EatKind.FUEL]!!.details.containsAll(listOf("CNG", "24 hours")))
+        assertEquals("Tata Power EV charging", byKind[EatKind.EV]!!.name)
+        assertTrue(byKind[EatKind.EV]!!.details.toString(), byKind[EatKind.EV]!!.details.containsAll(listOf("TYPE2", "CCS", "3 points")))
+        assertEquals(listOf("Free", "Wheelchair access"), byKind[EatKind.TOILET]!!.details)
+        assertEquals(listOf("Emergency"), byKind[EatKind.HOSPITAL]!!.details)
+        assertEquals("SBI ATM", byKind[EatKind.ATM]!!.name)
+
+        val q = EatsClient.query(centre, 5000, com.vimaps.app.data.NearbyCategory.PETROL)
+        assertTrue(q.contains("nwr(around:5000,12.971600,77.594600)[\"amenity\"=\"fuel\"];"))
+        val food = EatsClient.query(centre, 1000)
+        assertTrue(food.contains("restaurant|cafe") && food.contains("bakery"))
+
+        // Petrol panel: radius 2 km, food-only filters ignored.
+        val ui = EatsUi("you", centre, 2000, com.vimaps.app.data.NearbyCategory.PETROL, l.filter { it.kind == EatKind.FUEL }, loading = false,
+            filters = setOf(EatFilter.VEG))
+        assertEquals(1, ui.shown.size)
+    }
+
+    @Test
+    fun overpassRuntimeErrorsCountAsBusy() {
+        assertTrue(com.vimaps.app.data.Overpass.isRuntimeError("""{"version":0.6,"elements":[],"remark":"runtime error: Query timed out in \"query\" at line 3 after 31 seconds."}"""))
+        assertFalse(com.vimaps.app.data.Overpass.isRuntimeError("""{"version":0.6,"elements":[{"type":"node"}]}"""))
+        assertEquals(3, com.vimaps.app.data.Overpass.SERVERS.size)
+    }
+}

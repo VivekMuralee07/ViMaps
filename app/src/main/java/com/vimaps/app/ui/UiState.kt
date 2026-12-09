@@ -75,7 +75,8 @@ data class EatsUi(
     val placeName: String,
     val centre: com.vimaps.app.data.LatLon,
     val radius: Int = 500,
-    /** Everything within 1 km, nearest first; the list shows those within [radius]. */
+    val category: com.vimaps.app.data.NearbyCategory = com.vimaps.app.data.NearbyCategory.FOOD,
+    /** Everything within the larger radius, nearest first; the list shows those within [radius]. */
     val all: List<com.vimaps.app.data.Eatery> = emptyList(),
     val loading: Boolean = true,
     val error: String? = null,
@@ -88,8 +89,8 @@ data class EatsUi(
         get() = all.filter { e ->
             e.distance <= radius &&
                 (EatFilter.OPEN_NOW !in filters || e.openAt(at) == true) &&
-                (EatFilter.VEG !in filters || e.veg == com.vimaps.app.data.Veg.PURE_VEG) &&
-                (setOf(EatFilter.CAFE, EatFilter.MEALS, EatFilter.QUICK).none { it in filters } ||
+                (category != com.vimaps.app.data.NearbyCategory.FOOD || EatFilter.VEG !in filters || e.veg == com.vimaps.app.data.Veg.PURE_VEG) &&
+                (category != com.vimaps.app.data.NearbyCategory.FOOD || setOf(EatFilter.CAFE, EatFilter.MEALS, EatFilter.QUICK).none { it in filters } ||
                     (EatFilter.CAFE in filters && e.kind in setOf(com.vimaps.app.data.EatKind.CAFE, com.vimaps.app.data.EatKind.SWEETS, com.vimaps.app.data.EatKind.ICE_CREAM)) ||
                     (EatFilter.MEALS in filters && e.kind in setOf(com.vimaps.app.data.EatKind.RESTAURANT, com.vimaps.app.data.EatKind.FOOD_COURT)) ||
                     (EatFilter.QUICK in filters && e.kind == com.vimaps.app.data.EatKind.FAST_FOOD))
@@ -233,7 +234,12 @@ interface MapActions {
 
     // Food nearby
     /** Food around [place], or around the open place / destination when null. */
-    fun onShowEats(place: com.vimaps.app.data.Place? = null) {}
+    fun onShowEats(place: com.vimaps.app.data.Place? = null) = onShowNearby(com.vimaps.app.data.NearbyCategory.FOOD, place)
+    /** Places of [category] around [place]; null = the open place, the destination, or (from the top bar) you / the map centre. */
+    fun onShowNearby(category: com.vimaps.app.data.NearbyCategory, place: com.vimaps.app.data.Place? = null) {}
+    /** Switch category inside the open Nearby panel, same spot. */
+    fun onNearbyCategory(category: com.vimaps.app.data.NearbyCategory) {}
+    fun onNearbyRetry() {}
     fun onEatsRadius(meters: Int) {}
     fun onEatsFilter(f: EatFilter) {}
     fun onEaterySelect(id: String?) {}

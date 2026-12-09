@@ -19,21 +19,13 @@ import java.util.concurrent.TimeUnit
 class BusRepository(
     private val cacheFile: File,
     private val http: OkHttpClient = OsrmClient.defaultHttp.newBuilder().readTimeout(120, TimeUnit.SECONDS).build(),
-    private val overpassUrl: String = "https://overpass-api.de/api/interpreter",
 ) {
     fun cached(): List<MetroLine>? = runCatching { cacheFile.takeIf { it.exists() }?.readText()?.let(::parse) }.getOrNull()
 
     fun isStale() = !cacheFile.exists() || System.currentTimeMillis() - cacheFile.lastModified() > 30L * 24 * 3600_000
 
     fun fetch(): List<MetroLine> {
-        val req = Request.Builder().url(overpassUrl)
-            .header("User-Agent", OsrmClient.USER_AGENT)
-            .post(FormBody.Builder().add("data", QUERY).build())
-            .build()
-        val body = http.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) throw IOException("Overpass HTTP ${r.code}")
-            r.body?.string() ?: throw IOException("Empty Overpass response")
-        }
+        val body = Overpass.query(QUERY, timeoutSec = 120)
         val lines = parse(body)
         if (lines.isNotEmpty()) runCatching { cacheFile.writeText(body) }
         return lines

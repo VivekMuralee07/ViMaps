@@ -361,19 +361,52 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
 
     // ------------------------------------------------------------ food nearby
 
-    override fun onShowEats(place: Place?) {
+    /** Set by the map host: the centre of the map, for "nearby" searches when there's no GPS. */
+    var mapCenter: (() -> LatLon?)? = null
+
+    override fun onShowNearby(category: com.vimaps.app.data.NearbyCategory, place: Place?) {
         val s = _state.value
-        val p = place ?: s.selectedPlace ?: s.plan?.let { Place(it.destinationName, "", it.destination) } ?: return
-        val ui = com.vimaps.app.ui.EatsUi(p.name, p.location, radius = s.eats?.radius ?: 500)
-        _state.update { it.copy(eats = ui, showAbout = false) }
+        val p = place
+            ?: s.selectedPlace?.takeIf { s.sheet != Sheet.NONE }
+            ?: s.plan?.takeIf { s.sheet != Sheet.NONE }?.let { Place(it.destinationName, "", it.destination) }
+            ?: run {
+                // Near you, unless you've moved the map to look at another area.
+                val me = s.myLocation?.takeIf { Bengaluru.contains(it) }
+                val centre = mapCenter?.invoke()
+                when {
+                    me != null && (centre == null || Geo.distance(me, centre) < 2_000) -> Place("you", "GPS", me, Place.Category.CUSTOM)
+                    centre != null -> Place("this area", "", centre, Place.Category.CUSTOM)
+                    else -> null
+                }
+            }
+            ?: return
+        loadNearby(com.vimaps.app.ui.EatsUi(p.name, p.location, radius = category.radii.first(), category = category))
+    }
+
+    override fun onNearbyCategory(category: com.vimaps.app.data.NearbyCategory) {
+        val e = _state.value.eats ?: return
+        if (e.category == category) return
+        loadNearby(e.copy(category = category, radius = category.radii.first(), all = emptyList(), loading = true, error = null, selectedId = null,
+            filters = if (category == com.vimaps.app.data.NearbyCategory.FOOD) e.filters else e.filters.intersect(setOf(com.vimaps.app.ui.EatFilter.OPEN_NOW))))
+    }
+
+    override fun onNearbyRetry() { _state.value.eats?.let { loadNearby(it.copy(loading = true, error = null)) } }
+
+    private fun loadNearby(ui: com.vimaps.app.ui.EatsUi) {
+        _state.update { it.copy(eats = ui.copy(at = java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Kolkata"))), showAbout = false, searchActive = false) }
+        send(MapCommand.ShowEats(emptyList()))
         eatsJob?.cancel()
         eatsJob = viewModelScope.launch {
-            val r = withContext(Dispatchers.IO) { runCatching { eatsClient.fetch(p.location, 1000) } }
+            val r = withContext(Dispatchers.IO) { runCatching { eatsClient.fetch(ui.centre, ui.category.radii.last(), ui.category) } }
             _state.update { st ->
-                val e = st.eats ?: return@update st
+                val e = st.eats?.takeIf { it.category == ui.category && it.centre == ui.centre } ?: return@update st
                 r.fold(
                     { list -> st.copy(eats = e.copy(all = list, loading = false, error = null)) },
-                    { st.copy(eats = e.copy(loading = false, error = "Couldn't load food places. Check your internet connection and try again.")) },
+                    { err ->
+                        st.copy(eats = e.copy(loading = false, error = if (err is java.io.IOException && err.message?.contains("busy") == true)
+                            "The free OpenStreetMap servers are busy right now. Tap Try again in a few seconds."
+                            else "Couldn't load places. Check your internet connection, then tap Try again."))
+                    },
                 )
             }
             showEatMarkers()
