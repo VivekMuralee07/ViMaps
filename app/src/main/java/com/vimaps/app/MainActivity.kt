@@ -178,7 +178,7 @@ private fun MapHost(vm: MapViewModel, state: com.vimaps.app.ui.UiState) {
             when (cmd) {
                 is MapCommand.FlyTo -> c.flyTo(cmd.camera)
                 is MapCommand.PreviewDestination -> c.showDestinationPreview(cmd.p, cmd.fly)
-                is MapCommand.ShowRoute -> c.showRoute(cmd.plan, cmd.alternatives, fit = cmd.fit)
+                is MapCommand.ShowRoute -> c.showRoute(cmd.plan, cmd.alternatives, animate = cmd.animate, fit = cmd.fit)
                 is MapCommand.Progress -> c.showProgress(cmd.travelled, cmd.turnAt)
                 is MapCommand.FocusGuidance -> c.focusGuidance(cmd.item)
                 MapCommand.ClearRoute -> c.clearRoute()

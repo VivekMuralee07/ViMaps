@@ -59,7 +59,7 @@ sealed interface MapCommand {
     data class FlyTo(val camera: CameraSpec) : MapCommand
     data class PreviewDestination(val p: LatLon?, val fly: Boolean = true) : MapCommand
     data class Progress(val travelled: Double, val turnAt: Double?) : MapCommand
-    data class ShowRoute(val plan: RoutePlan, val alternatives: List<RoutePlan> = emptyList(), val fit: Boolean = true) : MapCommand
+    data class ShowRoute(val plan: RoutePlan, val alternatives: List<RoutePlan> = emptyList(), val fit: Boolean = true, val animate: Boolean = true) : MapCommand
     data class FocusGuidance(val item: GuidanceItem) : MapCommand
     data object ClearRoute : MapCommand
     /** Draw a metro trip (null clears it). */
@@ -549,24 +549,17 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         tripEnds = originPlace to dest
         computeTrip()
         if (s.travelMode == TravelMode.WALK) return walkDirections(originPlace, dest, s.origin)
+        flyoverJob?.cancel()
         viewModelScope.launch {
             try {
-                val plans = withContext(Dispatchers.IO) {
-                    val routes = osrm.routes(originPlace.location, dest.location)
-                    // Flyovers for every option in parallel, so each card can show its flyover count.
-                    routes.map { route ->
-                        async {
-                            var flyovers = runCatching { detector.detectWithOverpass(route) }.getOrNull()
-                            if (flyovers == null) {
-                                val t = withContext(Dispatchers.Main) { bridgesFromTiles?.invoke().orEmpty() }
-                                flyovers = detector.detectFromTiles(route, t)
-                            }
-                            flyovers = FlyoverDetector.fromStepNames(route, flyovers)
-                            val guidance = narrator.narrate(route, flyovers, originPlace.name, dest.name)
-                            RoutePlan(originPlace.location, originPlace.name, dest.location, dest.name, route, flyovers, guidance,
-                                narrator.summary(route, flyovers))
-                        }
-                    }.awaitAll()
+                // Show the route as soon as the router answers. Flyovers come first from the map's
+                // own tiles (instant); the slower, more complete OpenStreetMap lookup refines them
+                // in the background (see refineFlyovers) instead of holding the route back.
+                val tiles = bridgesFromTiles?.invoke().orEmpty()
+                val plans = withContext(Dispatchers.Default) {
+                    val routes = withContext(Dispatchers.IO) { osrm.routes(originPlace.location, dest.location) }
+                    val stitched = FlyoverDetector.stitch(tiles)
+                    routes.map { route -> buildPlan(originPlace, dest, route, FlyoverDetector.classify(route, stitched, "map tiles")) }
                 }
                 val pick = RouteChoice.preferred(plans, _state.value.settings.routePreference)
                 val plan = plans[pick]
@@ -577,11 +570,47 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
                 if (_state.value.travelMode == TravelMode.WALK) return@launch // switched to Walk while this was loading
                 if (_state.value.travelMode == TravelMode.DRIVE || navigator != null) send(MapCommand.ShowRoute(plan, plans - plan))
                 loadExtras(plan)
+                refineFlyovers(plans, originPlace, dest)
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 // The metro option doesn't need the road router; only complain in Drive mode.
                 if (_state.value.travelMode == TravelMode.METRO && _state.value.trip != null) _state.update { it.copy(routing = false) }
                 else _state.update { it.copy(routing = false, error = "Couldn't find a route: ${e.message ?: "network error"}") }
             }
+        }
+    }
+
+    private fun buildPlan(originPlace: Place, dest: Place, route: com.vimaps.app.routing.Route, found: List<com.vimaps.app.routing.Flyover>): RoutePlan {
+        val flyovers = FlyoverDetector.fromStepNames(route, found)
+        val guidance = narrator.narrate(route, flyovers, originPlace.name, dest.name)
+        return RoutePlan(originPlace.location, originPlace.name, dest.location, dest.name, route, flyovers, guidance, narrator.summary(route, flyovers))
+    }
+
+    private var flyoverJob: Job? = null
+
+    /**
+     * Asks OpenStreetMap (Overpass) for the exact flyovers on each option, with a short time limit,
+     * and swaps the improved plans in only if the same options are still on screen and navigation
+     * hasn't started. If Overpass is slow or down, the tile-based flyovers simply stay.
+     */
+    private fun refineFlyovers(plans: List<RoutePlan>, originPlace: Place, dest: Place) {
+        flyoverJob?.cancel()
+        flyoverJob = viewModelScope.launch {
+            val refined = withContext(Dispatchers.IO) {
+                plans.map { p ->
+                    async {
+                        val f = runCatching { detector.detectWithOverpass(p.route, timeoutSec = 15, rounds = 1) }.getOrNull()
+                        if (f == null) p else buildPlan(originPlace, dest, p.route, f)
+                    }
+                }.awaitAll()
+            }
+            val s = _state.value
+            if (s.plans !== plans || s.sheet != Sheet.ROUTE || navigator != null) return@launch
+            fun key(l: List<RoutePlan>) = l.map { p -> p.flyovers.map { f -> Triple(f.startDistance.toInt() / 20, f.endDistance.toInt() / 20, f.onRoute) } }
+            if (key(refined) == key(plans)) return@launch
+            val plan = refined[s.planIndex]
+            _state.update { it.copy(plans = refined, plan = plan, selectedGuidance = null) }
+            if (s.travelMode == TravelMode.DRIVE) send(MapCommand.ShowRoute(plan, refined - plan, fit = false, animate = false))
         }
     }
 
