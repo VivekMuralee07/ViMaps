@@ -86,6 +86,7 @@ import com.vimaps.app.routing.TripLegKind
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.LocalTaxi
+import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material.icons.filled.SyncAlt
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.Warning
@@ -747,6 +748,19 @@ private fun sharePlace(ctx: android.content.Context, p: Place) {
     runCatching { ctx.startActivity(android.content.Intent.createChooser(send, "Share place")) }
 }
 
+/** "Book a ride": hands the destination (and a chosen start) to Uber or Rapido. */
+@Composable
+private fun RideRow(plan: com.vimaps.app.routing.RoutePlan, dest: Place?) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val drop = RideEnd(dest?.name ?: plan.destinationName, dest?.area.orEmpty(), dest?.location ?: plan.destination)
+    val pickup = if (plan.originName == "Your location") null else RideEnd(plan.originName, "", plan.origin)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Book a ride", color = VM.TextDim, style = MaterialTheme.typography.labelMedium)
+        SmallAction(Icons.Filled.LocalTaxi, "Uber", VM.Text) { RideHail.book(ctx, RideApp.UBER, pickup, drop) }
+        SmallAction(Icons.Filled.TwoWheeler, "Rapido", VM.Amber) { RideHail.book(ctx, RideApp.RAPIDO, pickup, drop) }
+    }
+}
+
 /** Square-ish action button: icon over a label. */
 @Composable
 internal fun ActionTile(icon: ImageVector, label: String, modifier: Modifier = Modifier, primary: Boolean = false, tint: Color = VM.Text, onClick: () -> Unit) {
@@ -787,7 +801,7 @@ private fun RouteSheet(state: UiState, actions: MapActions) {
             if (state.routing || plan == null) {
                 val p = pulse(900)
                 Text(
-                    "Finding the clearest route and scanning for flyovers…",
+                    if (state.travelMode == TravelMode.WALK) "Finding a walking route…" else "Finding the clearest route and scanning for flyovers…",
                     color = VM.Text.copy(alpha = 0.5f + 0.5f * p), style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(vertical = 18.dp),
                 )
@@ -808,7 +822,11 @@ private fun RouteSheet(state: UiState, actions: MapActions) {
                 RouteOptions(state, actions)
             }
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            plan.note?.let {
+                Spacer(Modifier.height(8.dp))
+                Text(it, color = VM.Amber, style = MaterialTheme.typography.labelMedium)
+            }
+            if (!plan.walking) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val up = plan.flyovers.count { it.onRoute }
                 val below = plan.flyovers.count { !it.onRoute }
                 if (up > 0) Pill("$up FLYOVER${if (up > 1) "S" else ""} TO TAKE", VM.FlyoverBrush)
@@ -827,6 +845,8 @@ private fun RouteSheet(state: UiState, actions: MapActions) {
             }
             Spacer(Modifier.height(8.dp))
             SmallAction(Icons.Filled.Restaurant, "Food near ${plan.destinationName.take(28)}", VM.Amber) { actions.onShowEats(null) }
+            Spacer(Modifier.height(8.dp))
+            RideRow(plan, state.selectedPlace)
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 PrimaryButton("Start", Icons.Filled.Navigation, Modifier.weight(1f), onClick = actions::onStartNavigation)
@@ -871,7 +891,11 @@ private fun TravelModeTabs(mode: TravelMode, actions: MapActions) {
                     .clickable { actions.onTravelMode(m) }.padding(vertical = 9.dp),
                 horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(if (m == TravelMode.DRIVE) Icons.Filled.DirectionsCar else Icons.Filled.DirectionsSubway, null,
+                Icon(when (m) {
+                    TravelMode.DRIVE -> Icons.Filled.DirectionsCar
+                    TravelMode.WALK -> Icons.AutoMirrored.Filled.DirectionsWalk
+                    TravelMode.METRO -> Icons.Filled.DirectionsSubway
+                }, null,
                     tint = if (on) VM.Night else VM.TextDim, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(m.label, color = if (on) VM.Night else VM.TextDim, style = MaterialTheme.typography.labelLarge)
@@ -1149,7 +1173,7 @@ private fun NavBanner(state: UiState) {
             if (nav.distanceToNext < 800) JunctionView(g.lanes, g.direction, Modifier.padding(end = 62.dp).fillMaxWidth().height(110.dp))
             else LaneStrip(g.lanes)
         }
-        if (nav.speedLimit != null || nav.speedKmh != null || nav.cameraIn != null) {
+        if (state.plan?.walking != true && (nav.speedLimit != null || nav.speedKmh != null || nav.cameraIn != null)) {
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SpeedSign(nav.speedLimit, nav.speedKmh)

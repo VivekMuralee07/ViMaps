@@ -18,6 +18,7 @@ import com.vimaps.app.nav.NavigationService
 import com.vimaps.app.routing.RouteChoice
 import com.vimaps.app.routing.MetroRouter
 import com.vimaps.app.routing.TravelMode
+import com.vimaps.app.routing.WalkPlanner
 import com.vimaps.app.util.SunTimes
 import com.vimaps.app.map.MapMode
 import com.vimaps.app.routing.BridgeLine
@@ -68,7 +69,7 @@ sealed interface MapCommand {
     data object StartFlyThrough : MapCommand
     data object StopFlyThrough : MapCommand
     data class Pitch(val pitch: Double) : MapCommand
-    data class Follow(val on: Boolean) : MapCommand
+    data class Follow(val on: Boolean, val walking: Boolean = false) : MapCommand
 }
 
 class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
@@ -78,6 +79,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     val commands = _commands.asSharedFlow()
 
     private val osrm = OsrmClient()
+    /** Walking routes (footpaths, both directions of one-way streets), from the FOSSGIS OSRM server. */
+    private val footOsrm = OsrmClient(baseUrl = "https://routing.openstreetmap.de/routed-foot", profile = "foot")
     private val detector = FlyoverDetector()
     private val narrator = RouteNarrator()
     private val geocoder = Geocoder()
@@ -529,6 +532,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         _state.update { it.copy(routing = true, error = null, sheet = Sheet.ROUTE, selectedLeg = null) }
         tripEnds = originPlace to dest
         computeTrip()
+        if (s.travelMode == TravelMode.WALK) return walkDirections(originPlace, dest, s.origin)
         viewModelScope.launch {
             try {
                 val plans = withContext(Dispatchers.IO) {
@@ -554,12 +558,37 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
                     it.copy(routing = false, plans = plans, planIndex = pick, plan = plan, selectedGuidance = null,
                         origin = s.origin ?: if (originPlace.name == "Your location") null else originPlace)
                 }
+                if (_state.value.travelMode == TravelMode.WALK) return@launch // switched to Walk while this was loading
                 if (_state.value.travelMode == TravelMode.DRIVE || navigator != null) send(MapCommand.ShowRoute(plan, plans - plan))
                 loadExtras(plan)
             } catch (e: Exception) {
                 // The metro option doesn't need the road router; only complain in Drive mode.
                 if (_state.value.travelMode == TravelMode.METRO && _state.value.trip != null) _state.update { it.copy(routing = false) }
                 else _state.update { it.copy(routing = false, error = "Couldn't find a route: ${e.message ?: "network error"}") }
+            }
+        }
+    }
+
+    /** Walking directions: the foot router, or the car router timed at walking pace if it's down. */
+    private fun walkDirections(originPlace: Place, dest: Place, chosenOrigin: Place?) {
+        extrasJob?.cancel()
+        _state.update { it.copy(extras = null) }
+        send(MapCommand.ShowExtras(null))
+        viewModelScope.launch {
+            try {
+                val plan = withContext(Dispatchers.IO) {
+                    val foot = runCatching { footOsrm.route(originPlace.location, dest.location) }.getOrNull()
+                    val route = foot ?: osrm.route(originPlace.location, dest.location)
+                    WalkPlanner.plan(route, originPlace.location, originPlace.name, dest.location, dest.name, narrator, estimated = foot == null)
+                }
+                if (_state.value.travelMode != TravelMode.WALK) return@launch
+                _state.update {
+                    it.copy(routing = false, plans = listOf(plan), planIndex = 0, plan = plan, selectedGuidance = null,
+                        origin = chosenOrigin ?: if (originPlace.name == "Your location") null else originPlace)
+                }
+                send(MapCommand.ShowRoute(plan, emptyList()))
+            } catch (e: Exception) {
+                _state.update { it.copy(routing = false, error = "Couldn't find a walking route: ${e.message ?: "network error"}") }
             }
         }
     }
@@ -614,12 +643,13 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         val resumed = navigator != null
         if (!resumed) { driveStart = System.currentTimeMillis(); driveMeters = 0.0; driveMax = 0; driveLast = null; cameraWarned = -1.0 }
         navigator = Navigator(plan)
+        val walking = plan.walking
         send(MapCommand.StopFlyThrough)
         // Only the chosen route is drawn while driving.
         send(MapCommand.ShowRoute(plan, emptyList(), fit = false))
         _state.update { it.copy(sheet = Sheet.NAVIGATING, flyThroughAt = null, stepsExpanded = false, following = true, arrivedAt = null,
             nav = NavUi(0, plan.guidance.firstOrNull()?.legDistance ?: 0.0, plan.route.distance, false, false)) }
-        send(MapCommand.Follow(true))
+        send(MapCommand.Follow(true, walking))
         plan.guidance.firstOrNull()?.let { NavSession.instruction.value = it.title to it.detail }
         NavigationService.start(getApplication())
         if (!resumed) speak("Let's go. ${plan.guidance.first().spoken}")
@@ -709,6 +739,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
 
     private fun recordDrive(arrived: Boolean) {
         val plan = _state.value.plan ?: return
+        if (plan.walking) return // trip history is for drives
         val dur = (System.currentTimeMillis() - driveStart) / 1000
         if (dur < 60 || driveMeters < 200) return // ignore accidental starts
         val h = SavedStore.withTrip(_state.value.history,
@@ -986,6 +1017,14 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         if (mode == s.travelMode) return
         send(MapCommand.StopFlyThrough)
         _state.update { it.copy(travelMode = mode, flyThroughAt = null, selectedLeg = null, selectedGuidance = null) }
+        // Walking and driving use different routes: fetch the right ones for the new tab.
+        if ((mode == TravelMode.WALK || s.travelMode == TravelMode.WALK) && s.selectedPlace != null && s.sheet == Sheet.ROUTE) {
+            send(MapCommand.ClearRoute); send(MapCommand.ShowExtras(null))
+            _state.update { it.copy(plan = null, plans = emptyList(), planIndex = 0, extras = null) }
+            if (mode == TravelMode.METRO) s.trip?.let { send(MapCommand.ShowTrip(it)) } else send(MapCommand.ShowTrip(null))
+            onDirections()
+            return
+        }
         if (mode == TravelMode.METRO) {
             send(MapCommand.ClearRoute)
             if (s.trip != null) send(MapCommand.ShowTrip(s.trip)) else computeTrip()
@@ -1018,7 +1057,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     override fun onRecenter() {
         if (_state.value.sheet == Sheet.NAVIGATING) {
             _state.update { it.copy(following = true) }
-            send(MapCommand.Follow(true))
+            send(MapCommand.Follow(true, walking = metroNavigator == null && _state.value.plan?.walking == true))
             return
         }
         val me = _state.value.myLocation

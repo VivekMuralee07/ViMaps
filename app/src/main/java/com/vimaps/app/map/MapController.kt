@@ -860,6 +860,9 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         lc.renderMode = RenderMode.COMPASS
     }
 
+    /** Walking: a closer, less steep follow camera than driving. */
+    var walking = false
+
     fun updateUserLocation(location: Location, follow: Boolean) {
         val lc = map.locationComponent
         if (!lc.isLocationComponentActivated) enableLocationPuck()
@@ -868,7 +871,7 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         if (follow) {
             lc.renderMode = RenderMode.GPS
             lc.cameraMode = CameraMode.TRACKING_GPS
-            lc.zoomWhileTracking(17.2); lc.tiltWhileTracking(62.0)
+            if (walking) { lc.zoomWhileTracking(18.2); lc.tiltWhileTracking(50.0) } else { lc.zoomWhileTracking(17.2); lc.tiltWhileTracking(62.0) }
         }
     }
 

@@ -18,6 +18,7 @@ class RouteNarrator(private val landmarks: List<Place> = Bengaluru.places) {
         flyovers: List<Flyover>,
         originName: String,
         destinationName: String,
+        walking: Boolean = false,
     ): List<GuidanceItem> {
         val items = ArrayList<GuidanceItem>()
         val steps = route.steps.filterIndexed { i, s ->
@@ -36,7 +37,9 @@ class RouteNarrator(private val landmarks: List<Place> = Bengaluru.places) {
         // Recompute leg distances after merging flyover callouts into the step list.
         return items.mapIndexed { i, it ->
             val nextAt = items.getOrNull(i + 1)?.atDistance ?: route.distance
-            it.copy(legDistance = (nextAt - it.atDistance).coerceAtLeast(0.0))
+            val detail = if (walking) it.detail.replace(" Look for a safe spot to stop.", "").replace("Then stay on this road", "Then keep walking")
+                else it.detail
+            it.copy(legDistance = (nextAt - it.atDistance).coerceAtLeast(0.0), detail = detail)
         }
     }
 
