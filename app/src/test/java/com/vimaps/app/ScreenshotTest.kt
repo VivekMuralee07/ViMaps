@@ -48,10 +48,10 @@ class ScreenshotTest {
         Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
     }
 
-    private fun shot(name: String, map: String, state: UiState, layers: Boolean = false) {
+    private fun shot(name: String, map: String, state: UiState, layers: Boolean = false, metroOpen: Boolean = false) {
         assumeTrue("run tools/screenshots/render_map.js first", preview.resolve("map_$map.png").exists())
         paparazzi.snapshot(name) {
-            ViMapsTheme { MapScreen(state, actions, mapContent = { MapImage(map) }, animateSplash = false, initialLayers = layers) }
+            ViMapsTheme { MapScreen(state, actions, mapContent = { MapImage(map) }, animateSplash = false, initialLayers = layers, initialMetroOpen = metroOpen) }
         }
     }
 
@@ -90,21 +90,18 @@ class ScreenshotTest {
             placeInfo = com.vimaps.app.ui.PlaceInfo("Cubbon Park", "Cubbon Park",
                 "Sri Chamarajendra Park, formerly known as Cubbon Park, is a landmark park in the heart of Bengaluru, spread over about 300 acres.", null)),
     )
-    @Test fun cityHomeSheet() {
-        val p = { n: String -> Bengaluru.places.first { it.name == n } }
+    private fun nearbyMetro(): com.vimaps.app.ui.NearbyMetroUi {
         fun dep(line: String, colour: String, to: String, inMin: Int) =
             com.vimaps.app.data.MetroTimetable.Departure(line, line, colour, to, 18 * 3600 + inMin * 60)
         val board = com.vimaps.app.ui.StationBoardUi("Sir M. Visvesvaraya Station, Central College", listOf(
             com.vimaps.app.data.MetroTimetable.BoardGroup("Purple Line", "#8E3FBF", "Whitefield (Kadugodi)", listOf(dep("Purple Line", "#8E3FBF", "Whitefield (Kadugodi)", 3)), null, null),
             com.vimaps.app.data.MetroTimetable.BoardGroup("Purple Line", "#8E3FBF", "Challaghatta", listOf(dep("Purple Line", "#8E3FBF", "Challaghatta", 6)), null, null),
         ), 18 * 3600)
-        shot("22_home_city", "city_3d", UiState(
-            showSplash = false, mode = MapMode.CITY_3D,
-            nearbyMetro = com.vimaps.app.ui.NearbyMetroUi(board, com.vimaps.app.data.LatLon(12.9740, 77.5843), 650.0),
-            saved = com.vimaps.app.data.Saved(home = p("Jayanagar 4th Block"), work = p("Manyata Tech Park"),
-                recents = listOf(p("Kempegowda International Airport"), p("Orion Mall"))),
-        ))
+        return com.vimaps.app.ui.NearbyMetroUi(board, com.vimaps.app.data.LatLon(12.9740, 77.5843), 650.0)
     }
+    @Test fun nearestMetroButton() = shot("22_nearest_metro", "city_3d", UiState(showSplash = false, mode = MapMode.CITY_3D, nearbyMetro = nearbyMetro()))
+    @Test fun nearestMetroOpen() = shot("24_nearest_metro_open", "city_3d",
+        UiState(showSplash = false, mode = MapMode.CITY_3D, nearbyMetro = nearbyMetro()), metroOpen = true)
     @Test fun walkingRoute() {
         val drive = flyoverPlan()
         // As the walking router would time it: about 4.7 km/h.

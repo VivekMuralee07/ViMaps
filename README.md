@@ -3,9 +3,9 @@
 A personal Android map app in Kotlin that shows Bengaluru in 3D, with detailed directions and clear flyover guidance.
 It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) and costs nothing to run: every map, imagery, routing and search service it uses is free and needs no API key.
 
-| Splash | Opening: Photo 3D | City 3D | Night 3D | Map style picker | Home sheet (City) | Route with flyover | Tapped place | Place card (City) |
+| Splash | Opening: Photo 3D | City 3D | Night 3D | Map style picker | Nearest metro (City) | Route with flyover | Tapped place | Place card (City) |
 |---|---|---|---|---|---|---|---|---|
-| ![](docs/screenshots/0_splash.png) | ![](docs/screenshots/1_opening_photo_3d.png) | ![](docs/screenshots/2_opening_city_3d.png) | ![](docs/screenshots/3_opening_night_3d.png) | ![](docs/screenshots/20_layers_picker.png) | ![](docs/screenshots/22_home_city.png) | ![](docs/screenshots/4_route_flyover.png) | ![](docs/screenshots/5_tapped_place.png) | ![](docs/screenshots/21_place_card_city.png) |
+| ![](docs/screenshots/0_splash.png) | ![](docs/screenshots/1_opening_photo_3d.png) | ![](docs/screenshots/2_opening_city_3d.png) | ![](docs/screenshots/3_opening_night_3d.png) | ![](docs/screenshots/20_layers_picker.png) | ![](docs/screenshots/24_nearest_metro_open.png) | ![](docs/screenshots/4_route_flyover.png) | ![](docs/screenshots/5_tapped_place.png) | ![](docs/screenshots/21_place_card_city.png) |
 
 | Route options | Walking route | Metro directions | Next trains at a station | Food nearby | Petrol & more nearby | Metro navigation | Full-screen 3D preview | Saved places | Driving: lanes, speed, camera | Arrived | Settings & offline map | Trip history |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -57,6 +57,10 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 - If no station is within about 1.5 km, it suggests an auto or cab for that part instead. For short trips it says walking is quicker.
 - Each step can be tapped to show it on the map. Rides are drawn in the line's colour, walks as dotted lines.
 - Since 1.0.8, metro rides use BMRCL's published timetable (see below). Walks and buses are estimates. The station order comes from OpenStreetMap, downloaded once and cached.
+
+**New in 1.0.16**
+- **The home screen is just the map.** The bottom panel (Explore Bengaluru, the landmark cards, and the saved and recent lists) is gone. Home and Work are in the top chips, and your saved and recent places still appear when you tap the search bar.
+- **Nearest metro is now a small button** at the bottom left: the station and the next train, in the line's colour. Tap it to see the next train each way, with the distance and walking time. Tap the station or **All departures** for its full board. The button only appears when a station is within about 1.5 km of your GPS location.
 
 **New in 1.0.15: focused polish**
 - **Easier to read in daylight.** City 3D has calmer colours: main roads are a soft sand, other roads white, and water and parks are gentler, so your route stands out. Photo 3D tones the satellite imagery down slightly and gives labels a stronger outline. While driving, the distance and road name in the banner are bigger, and so are the time, arrival and distance in the bottom bar.
