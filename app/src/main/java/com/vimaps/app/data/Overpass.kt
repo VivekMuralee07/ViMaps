@@ -31,10 +31,10 @@ object Overpass {
     private val baseHttp: OkHttpClient = OsrmClient.defaultHttp
 
     /** Runs [query] (Overpass QL) and returns the JSON text. [timeoutSec] bounds one server's answer. */
-    fun query(query: String, timeoutSec: Long = 60): String {
+    fun query(query: String, timeoutSec: Long = 60, rounds: Int = 3): String {
         val http = baseHttp.newBuilder().readTimeout(timeoutSec, TimeUnit.SECONDS).callTimeout(timeoutSec + 10, TimeUnit.SECONDS).build()
         var last: Exception? = null
-        for (round in 0 until 3) {
+        for (round in 0 until rounds) {
             for (server in SERVERS) {
                 if ((restUntil[server] ?: 0L) > System.currentTimeMillis() && round < 2) continue
                 val slot = slots.getValue(server)
@@ -47,7 +47,7 @@ object Overpass {
                         val body = r.body?.string()
                         when {
                             r.isSuccessful && body != null && !isRuntimeError(body) -> return body
-                            r.code == 429 || r.code == 503 || r.code == 504 || (body != null && isRuntimeError(body)) -> {
+                            r.code == 429 || r.code in 502..504 || (body != null && isRuntimeError(body)) -> {
                                 restUntil[server] = System.currentTimeMillis() + 20_000
                                 last = IOException("Overpass busy (HTTP ${r.code})")
                             }
@@ -61,7 +61,7 @@ object Overpass {
                     slot.release()
                 }
             }
-            if (round < 2) Thread.sleep(1_500L * (round + 1))
+            if (round < rounds - 1) Thread.sleep(1_500L * (round + 1))
         }
         throw last ?: IOException("All OpenStreetMap servers are busy. Try again in a minute.")
     }

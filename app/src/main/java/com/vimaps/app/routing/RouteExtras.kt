@@ -41,8 +41,49 @@ class RouteExtrasClient(
 ) {
     fun fetch(route: Route): RouteExtras {
         if (route.geometry.size < 2) return RouteExtras()
-        val body = com.vimaps.app.data.Overpass.query(query(route), timeoutSec = 60)
-        return parse(body, route)
+        val body = runCatching { com.vimaps.app.data.Overpass.query(query(route), timeoutSec = 40, rounds = 1) }.getOrNull()
+        if (body != null) return parse(body, route)
+        // Overpass busy (common): petrol / EV / toilets from Photon instead. Speed limits and
+        // cameras need Overpass, so they're missing this time.
+        return parse(photonPois(route), route)
+    }
+
+    /** Photon lookups at points every ~1.5 km along the route, as Overpass-style JSON. */
+    private fun photonPois(route: Route): String {
+        val cum = route.cumulative
+        val total = cum.last()
+        val n = (total / 1500).toInt().coerceIn(1, 20)
+        val points = (0..n).map { Geo.along(route.geometry, cum, total * it / n) }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+        val elements = LinkedHashMap<String, JSONObject>()
+        try {
+            points.map { p -> pool.submit<String?> { runCatching { photon(p) }.getOrNull() } }.forEach { f ->
+                val body = f.get() ?: return@forEach
+                val feats = JSONObject(body).optJSONArray("features") ?: return@forEach
+                for (i in 0 until feats.length()) {
+                    val ft = feats.getJSONObject(i)
+                    val pr = ft.optJSONObject("properties") ?: continue
+                    val c = ft.optJSONObject("geometry")?.optJSONArray("coordinates") ?: continue
+                    val tags = JSONObject().put("amenity", pr.optString("osm_value"))
+                    pr.optString("name").takeIf { it.isNotEmpty() }?.let { tags.put("name", it) }
+                    elements[pr.optString("osm_type") + pr.optLong("osm_id")] = JSONObject().put("type", "node").put("id", pr.optLong("osm_id"))
+                        .put("lat", c.getDouble(1)).put("lon", c.getDouble(0)).put("tags", tags)
+                }
+            }
+        } finally { pool.shutdown() }
+        if (elements.isEmpty() && points.isNotEmpty()) throw java.io.IOException("No places service answered")
+        return JSONObject().put("elements", org.json.JSONArray(elements.values)).toString()
+    }
+
+    private fun photon(p: LatLon): String {
+        val url = String.format(java.util.Locale.US,
+            "https://photon.komoot.io/reverse?lat=%.6f&lon=%.6f&radius=0.9&limit=50&osm_tag=amenity:fuel&osm_tag=amenity:charging_station&osm_tag=amenity:toilets",
+            p.lat, p.lon)
+        val req = okhttp3.Request.Builder().url(url).header("User-Agent", OsrmClient.USER_AGENT).build()
+        return http.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) throw java.io.IOException("Photon HTTP ${r.code}")
+            r.body?.string() ?: throw java.io.IOException("Empty Photon response")
+        }
     }
 
     companion object {
