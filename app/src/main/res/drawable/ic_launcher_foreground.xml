@@ -1,15 +1,16 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <!-- skyline -->
-    <path android:fillColor="#3355E0FF"
-        android:pathData="M30,70h8v-14h6v-8h6v22h4v-28h8v28h4v-18h6v18h6v6h-48z"/>
-    <!-- map pin -->
-    <path android:fillColor="#FF2EE6C5"
-        android:pathData="M54,26c-9.4,0 -17,7.6 -17,17c0,12.8 17,31 17,31s17,-18.2 17,-31c0,-9.4 -7.6,-17 -17,-17z"/>
-    <path android:fillColor="#FF0B1230"
-        android:pathData="M54,43m-6.5,0a6.5,6.5 0,1 1,13 0a6.5,6.5 0,1 1,-13 0"/>
-    <!-- flyover arc -->
-    <path android:strokeColor="#FFFFB347" android:strokeWidth="3.5" android:strokeLineCap="round"
-        android:pathData="M26,82 Q54,66 82,82"/>
+    <!-- flyover arc (amber) behind the pin -->
+    <path android:strokeColor="#FFFFC56B" android:strokeWidth="4" android:strokeLineCap="round"
+        android:pathData="M28,76 Q54,62 80,76" />
+    <!-- soft shadow -->
+    <path android:fillColor="#33052A24"
+        android:pathData="M54,30c-10.5,0 -19,8.5 -19,19c0,14 19,33 19,33s19,-19 19,-33c0,-10.5 -8.5,-19 -19,-19z" />
+    <!-- white pin -->
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M54,27c-10.5,0 -19,8.5 -19,19c0,14 19,33 19,33s19,-19 19,-33c0,-10.5 -8.5,-19 -19,-19z" />
+    <!-- teal navigation arrow inside -->
+    <path android:fillColor="#FF0FB49A" android:pathData="M54,35 L62,54 L54,50 Z" />
+    <path android:fillColor="#FF2EE6C5" android:pathData="M54,35 L46,54 L54,50 Z" />
 </vector>

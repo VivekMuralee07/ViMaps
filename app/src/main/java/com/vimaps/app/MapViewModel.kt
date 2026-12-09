@@ -151,6 +151,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
             while (true) {
                 delay(30_000L)
                 if (_state.value.stationBoard != null) onRefreshBoard()
+                refreshNearbyMetro()
                 if (_state.value.travelMode == TravelMode.METRO || _state.value.stationBoard != null) loadAlerts()
             }
         }
@@ -344,6 +345,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         viewModelScope.launch {
             timetable = withContext(Dispatchers.IO) { runCatching { timetableRepo.load() }.getOrNull() }
             onRefreshBoard()
+            refreshNearbyMetro()
             if (timetableRepo.isStale()) {
                 withContext(Dispatchers.IO) { runCatching { timetableRepo.refresh() }.getOrNull() }?.let { fresh ->
                     if (fresh.version >= (timetable?.version ?: "")) { timetable = fresh; onRefreshBoard() }
@@ -370,6 +372,18 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
             Geo.distance(place.location, tt.stations[idx].location) < 120 ||
             tt.stations[idx].name.split(' ', '(').firstOrNull()?.let { place.name.startsWith(it, true) } == true
         return if (metroish) idx else null
+    }
+
+    /** Next trains at the station nearest you, if one is within about 1.5 km. */
+    private fun refreshNearbyMetro() {
+        val tt = timetable ?: return
+        val here = _state.value.myLocation?.takeIf { Bengaluru.contains(it) }
+        val idx = here?.let { tt.nearestStation(it, NEARBY_METRO_M) }
+        if (idx == null) { if (_state.value.nearbyMetro != null) _state.update { it.copy(nearbyMetro = null) }; return }
+        val (date, sec) = com.vimaps.app.data.MetroTimetableRepository.today()
+        val st = tt.stations[idx]
+        val board = com.vimaps.app.ui.StationBoardUi(st.name, tt.board(idx, date, sec, perGroup = 2), sec, tt.validUntil)
+        _state.update { it.copy(nearbyMetro = com.vimaps.app.ui.NearbyMetroUi(board, st.location, Geo.distance(here, st.location))) }
     }
 
     override fun onRefreshBoard() {
@@ -691,6 +705,10 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         if (prev != null && now - lastFixAt < 400 && Geo.distance(prev, p) < 3) return
         lastFixAt = now
         _state.update { it.copy(myLocation = p) }
+        // First fix, or moved a fair way: update the nearest metro station.
+        if (navigator == null && metroNavigator == null && (nearbyMetroAt == null || Geo.distance(nearbyMetroAt!!, p) > 300)) {
+            nearbyMetroAt = p; refreshNearbyMetro()
+        }
         metroNavigator?.let { return onMetroLocation(it, p) }
         val nav = navigator ?: return
         val plan = _state.value.plan ?: return
@@ -733,6 +751,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
 
     private var rerouting = false
     private var lastRerouteAt = 0L
+    private var nearbyMetroAt: LatLon? = null
+    private val NEARBY_METRO_M = 1_500.0
     /** Instructions that get a turn arrow painted on the road. */
     private val ARROW_KINDS = setOf(com.vimaps.app.routing.GuidanceKind.TURN, com.vimaps.app.routing.GuidanceKind.KEEP,
         com.vimaps.app.routing.GuidanceKind.ROUNDABOUT, com.vimaps.app.routing.GuidanceKind.RAMP, com.vimaps.app.routing.GuidanceKind.MERGE)
