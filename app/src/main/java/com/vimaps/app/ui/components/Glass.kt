@@ -1,5 +1,7 @@
 package com.vimaps.app.ui.components
 
+import com.vimaps.app.ui.pressScale
+
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -67,8 +69,11 @@ fun RoundGlassButton(
     active: Boolean = false,
     onClick: () -> Unit,
 ) {
-    Glass(modifier.size(52.dp), shape = CircleShape, brush = if (active) VM.Accent else null) {
-        Box(Modifier.size(52.dp).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+    val src = com.vimaps.app.ui.rememberPress()
+    val tap = com.vimaps.app.ui.rememberTap(onClick)
+    Glass(modifier.size(52.dp).pressScale(src), shape = CircleShape, brush = if (active) VM.Accent else null) {
+        Box(Modifier.size(52.dp).clickable(interactionSource = src, indication = androidx.compose.foundation.LocalIndication.current, onClick = tap),
+            contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription, tint = if (active) VM.OnAccent else VM.Text, modifier = Modifier.size(24.dp))
         }
     }
@@ -206,3 +211,4 @@ fun LaneStrip(lanes: List<com.vimaps.app.routing.Lane>, modifier: Modifier = Mod
         }
     }
 }
+

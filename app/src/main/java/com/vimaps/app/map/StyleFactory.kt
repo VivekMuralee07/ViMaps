@@ -262,8 +262,10 @@ object StyleFactory {
         if (mode == MapMode.NIGHT_3D || altitude < -2) return light(MapMode.NIGHT_3D).put("anchor", "map")
         val alt = altitude.coerceIn(5.0, 85.0)
         val polar = (90 - alt).coerceIn(10.0, 80.0)
+        // Only a hint of warmth near sunrise/sunset: a strong orange light multiplies the pale
+        // building colours into a muddy brown, which looked wrong on phones in the evening.
         val warm = ((25 - alt) / 20).coerceIn(0.0, 1.0)
-        val color = mix("#FFFFFF", "#FFB46B", warm)
+        val color = mix("#FFFFFF", "#FFE2BF", warm * if (mode == MapMode.CITY_3D) 0.6 else 0.8)
         val intensity = if (mode == MapMode.PHOTO_3D) 0.28 + 0.12 * (1 - warm) else 0.34 + 0.10 * (1 - warm)
         return JSONObject().put("anchor", "map").put("color", color).put("intensity", intensity)
             .put("position", JSONArray().put(1.25).put(azimuth).put(polar))

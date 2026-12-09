@@ -18,15 +18,18 @@ class OsrmClient(
     private val baseUrl: String = "https://router.project-osrm.org",
     private val profile: String = "driving",
 ) {
-    fun route(from: LatLon, to: LatLon): Route = routes(from, to, alternatives = false).first()
+    fun route(from: LatLon, to: LatLon, heading: Double? = null): Route = routes(from, to, alternatives = false, heading = heading).first()
 
-    /** The best route first, then up to two alternatives OSRM found. */
-    fun routes(from: LatLon, to: LatLon, alternatives: Boolean = true): List<Route> {
+    /**
+     * The best route first, then up to two alternatives OSRM found. [heading]: the direction the
+     * user is moving (degrees), so a reroute carries on that way instead of starting with a U-turn.
+     */
+    fun routes(from: LatLon, to: LatLon, alternatives: Boolean = true, heading: Double? = null): List<Route> {
         val url = String.format(
             Locale.US,
             "%s/route/v1/%s/%.6f,%.6f;%.6f,%.6f?steps=true&overview=full&geometries=geojson&annotations=nodes&alternatives=%s",
             baseUrl, profile, from.lon, from.lat, to.lon, to.lat, if (alternatives) "3" else "false",
-        )
+        ) + (heading?.let { String.format(Locale.US, "&bearings=%d,60;", ((it % 360 + 360) % 360).toInt()) } ?: "")
         val body = http.newCall(Request.Builder().url(url).header("User-Agent", USER_AGENT).build())
             .execute().use { resp ->
                 if (!resp.isSuccessful) throw IOException("Routing server returned HTTP ${resp.code}")

@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 sealed interface MapCommand {
     data class FlyTo(val camera: CameraSpec) : MapCommand
     data class PreviewDestination(val p: LatLon?, val fly: Boolean = true) : MapCommand
+    data class Progress(val travelled: Double, val turnAt: Double?) : MapCommand
     data class ShowRoute(val plan: RoutePlan, val alternatives: List<RoutePlan> = emptyList(), val fit: Boolean = true) : MapCommand
     data class FocusGuidance(val item: GuidanceItem) : MapCommand
     data object ClearRoute : MapCommand
@@ -155,7 +156,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         }
         // Background navigation: GPS fixes and the notification's Stop button.
         viewModelScope.launch {
-            NavSession.locations.collect { onLocation(LatLon(it.latitude, it.longitude), if (it.hasSpeed()) it.speed * 3.6 else null) }
+            NavSession.locations.collect { onLocation(LatLon(it.latitude, it.longitude), if (it.hasSpeed()) it.speed * 3.6 else null,
+                if (it.hasAccuracy()) it.accuracy.toDouble() else null, if (it.hasBearing()) it.bearing.toDouble() else null) }
         }
         viewModelScope.launch { NavSession.stopRequests.collect { if (navigator != null || metroNavigator != null) onStopNavigation() } }
         // Quiet check on launch, at most every 12 hours.
@@ -644,6 +646,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         if (!resumed) { driveStart = System.currentTimeMillis(); driveMeters = 0.0; driveMax = 0; driveLast = null; cameraWarned = -1.0 }
         navigator = Navigator(plan)
         val walking = plan.walking
+        offRouteDetector = com.vimaps.app.routing.OffRouteDetector(walking)
         send(MapCommand.StopFlyThrough)
         // Only the chosen route is drawn while driving.
         send(MapCommand.ShowRoute(plan, emptyList(), fit = false))
@@ -681,7 +684,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         }
     }
 
-    fun onLocation(p: LatLon, speedKmh: Double? = null) {
+    fun onLocation(p: LatLon, speedKmh: Double? = null, accuracy: Double? = null, heading: Double? = null) {
         // The activity and the navigation service can both report the same fix.
         val now = System.currentTimeMillis()
         val prev = _state.value.myLocation
@@ -696,9 +699,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         driveLast = p
         speedKmh?.let { driveMax = maxOf(driveMax, it.toInt()) }
         val pr = nav.update(p)
-        val offRoute = pr.offRouteBy > 70
+        val offRoute = !rerouting && offRouteDetector.update(pr.offRouteBy, accuracy, heading, pr.routeBearing, speedKmh, now) &&
+            now - lastRerouteAt > 12_000
+        if (offRoute) lastHeading = heading
         if (!offRoute && pr.remaining < 30) return arrive(plan)
-        val extras = _state.value.extras
+        val extras = _state.value.extras.takeIf { !plan.walking }
         val cam = extras?.nextCamera(pr.travelled)?.let { it - pr.travelled }?.takeIf { it < 800 }
         _state.update {
             it.copy(nav = NavUi(
@@ -721,10 +726,61 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
                 "${Geo.formatDistance(pr.remaining)} to ${plan.destinationName}. ${g.detail}"
         }
         pr.speak?.let { speak(it) }
-        if (offRoute && !_state.value.routing) {
-            speak("Recalculating")
-            _state.update { it.copy(origin = null) }
-            onDirectionsThenNavigate()
+        val turn = plan.guidance.getOrNull(pr.nextIndex)?.takeIf { it.kind in ARROW_KINDS }
+        send(MapCommand.Progress(pr.travelled, turn?.atDistance))
+        if (offRoute) reroute(p)
+    }
+
+    private var rerouting = false
+    private var lastRerouteAt = 0L
+    /** Instructions that get a turn arrow painted on the road. */
+    private val ARROW_KINDS = setOf(com.vimaps.app.routing.GuidanceKind.TURN, com.vimaps.app.routing.GuidanceKind.KEEP,
+        com.vimaps.app.routing.GuidanceKind.ROUNDABOUT, com.vimaps.app.routing.GuidanceKind.RAMP, com.vimaps.app.routing.GuidanceKind.MERGE)
+    private var lastHeading: Double? = null
+    private var offRouteDetector = com.vimaps.app.routing.OffRouteDetector(walking = false)
+
+    /**
+     * Left the planned route: a quick new route from here, continuing in the direction of travel.
+     * Skips alternatives and the slow Overpass flyover lookup (flyovers come from the map tiles),
+     * so the new route usually appears within a couple of seconds.
+     */
+    private fun reroute(here: LatLon) {
+        val s = _state.value
+        val old = s.plan ?: return
+        val dest = s.selectedPlace?.location ?: old.destination
+        val destName = s.selectedPlace?.name ?: old.destinationName
+        rerouting = true
+        lastRerouteAt = System.currentTimeMillis()
+        speak("Recalculating")
+        _state.update { it.copy(rerouting = true) }
+        viewModelScope.launch {
+            try {
+                val plan = withContext(Dispatchers.IO) {
+                    if (old.walking) {
+                        val foot = runCatching { footOsrm.route(here, dest) }.getOrNull()
+                        WalkPlanner.plan(foot ?: osrm.route(here, dest), here, "Your location", dest, destName, narrator, estimated = foot == null)
+                    } else {
+                        val route = runCatching { osrm.route(here, dest, lastHeading) }.getOrElse { osrm.route(here, dest) }
+                        val t = withContext(Dispatchers.Main) { bridgesFromTiles?.invoke().orEmpty() }
+                        val fly = FlyoverDetector.fromStepNames(route, detector.detectFromTiles(route, t))
+                        RoutePlan(here, "Your location", dest, destName, route, fly, narrator.narrate(route, fly, "your location", destName),
+                            narrator.summary(route, fly))
+                    }
+                }
+                if (navigator == null) return@launch // navigation was stopped meanwhile
+                navigator = Navigator(plan)
+                offRouteDetector.reset()
+                _state.update { it.copy(plan = plan, plans = listOf(plan), planIndex = 0, origin = null, rerouting = false,
+                    nav = it.nav?.copy(offRoute = false, remaining = plan.route.distance)) }
+                send(MapCommand.ShowRoute(plan, emptyList(), fit = false))
+                if (!plan.walking) loadExtras(plan)
+                plan.guidance.firstOrNull { it.kind != com.vimaps.app.routing.GuidanceKind.DEPART }?.let { speak(it.spoken) }
+            } catch (e: Exception) {
+                _state.update { it.copy(rerouting = false) }
+            } finally {
+                rerouting = false
+                lastRerouteAt = System.currentTimeMillis()
+            }
         }
     }
 

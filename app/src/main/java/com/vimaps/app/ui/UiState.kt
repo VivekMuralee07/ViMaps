@@ -118,6 +118,8 @@ data class UiState(
     val origin: Place? = null,
     val myLocation: LatLon? = null,
     val routing: Boolean = false,
+    /** Navigation left the route and a new one is being fetched. */
+    val rerouting: Boolean = false,
     val error: String? = null,
     val plan: RoutePlan? = null,
     val selectedGuidance: Int? = null,

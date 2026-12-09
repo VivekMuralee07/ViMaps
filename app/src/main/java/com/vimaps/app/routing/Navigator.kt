@@ -16,6 +16,8 @@ class Navigator(private val plan: RoutePlan) {
         val onFlyover: Boolean,
         /** Something to say right now, if any. */
         val speak: String?,
+        /** Direction of travel along the route at the snapped point, degrees from north. */
+        val routeBearing: Double? = null,
     )
 
     fun update(p: LatLon): Progress {
@@ -51,7 +53,9 @@ class Navigator(private val plan: RoutePlan) {
             speak = if (stage == 1) "In ${spokenDistance(dist)}, ${item.spoken.replaceFirstChar { it.lowercase() }}" else item.spoken
         }
         val onFly = plan.flyovers.any { it.onRoute && travelled in it.startDistance..it.endDistance }
-        return Progress(travelled, (route.distance - travelled).coerceAtLeast(0.0), snap.distance, next, dist, onFly, speak)
+        val g = route.geometry
+        val bearing = if (g.size > 1) { val i = snap.index.coerceAtMost(g.size - 2); Geo.bearing(g[i], g[i + 1]) } else null
+        return Progress(travelled, (route.distance - travelled).coerceAtLeast(0.0), snap.distance, next, dist, onFly, speak, bearing)
     }
 
     private fun spokenDistance(m: Double) = when {

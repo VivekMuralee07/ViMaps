@@ -78,7 +78,8 @@ private fun MapHost(vm: MapViewModel, state: com.vimaps.app.ui.UiState) {
         if (granted.values.any { it }) {
             controller?.enableLocationPuck()
             tracker.start { loc ->
-                vm.onLocation(LatLon(loc.latitude, loc.longitude), if (loc.hasSpeed()) loc.speed * 3.6 else null)
+                vm.onLocation(LatLon(loc.latitude, loc.longitude), if (loc.hasSpeed()) loc.speed * 3.6 else null,
+                    if (loc.hasAccuracy()) loc.accuracy.toDouble() else null, if (loc.hasBearing()) loc.bearing.toDouble() else null)
                 controller?.updateUserLocation(loc, following)
             }
         }
@@ -178,6 +179,7 @@ private fun MapHost(vm: MapViewModel, state: com.vimaps.app.ui.UiState) {
                 is MapCommand.FlyTo -> c.flyTo(cmd.camera)
                 is MapCommand.PreviewDestination -> c.showDestinationPreview(cmd.p, cmd.fly)
                 is MapCommand.ShowRoute -> c.showRoute(cmd.plan, cmd.alternatives, fit = cmd.fit)
+                is MapCommand.Progress -> c.showProgress(cmd.travelled, cmd.turnAt)
                 is MapCommand.FocusGuidance -> c.focusGuidance(cmd.item)
                 MapCommand.ClearRoute -> c.clearRoute()
                 is MapCommand.ShowTrip -> c.showTrip(cmd.trip)

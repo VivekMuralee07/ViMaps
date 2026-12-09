@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Navigation arrow, pointing north; MapLibre rotates it to the direction of travel. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="46dp" android:height="46dp" android:viewportWidth="32" android:viewportHeight="32">
+    <!-- soft shadow -->
+    <path android:fillColor="#40000000" android:pathData="M16,4.6 L25.6,27.4 L16,22.6 L6.4,27.4 Z" />
+    <!-- white body with a teal arrow inside -->
+    <path android:fillColor="#FFFFFFFF" android:pathData="M16,2 L25.4,25.6 L16,20.9 L6.6,25.6 Z"
+        android:strokeColor="#FFFFFFFF" android:strokeWidth="2.4" android:strokeLineJoin="round" />
+    <path android:fillColor="#FF0FB49A" android:pathData="M16,4.9 L23,22.4 L16,18.9 Z" />
+    <path android:fillColor="#FF2EE6C5" android:pathData="M16,4.9 L9,22.4 L16,18.9 Z" />
+</vector>

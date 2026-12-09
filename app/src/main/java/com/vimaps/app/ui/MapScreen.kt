@@ -10,6 +10,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -460,17 +462,27 @@ private fun LayersPanel(mode: MapMode, onPick: (MapMode) -> Unit, onClose: () ->
 }
 
 
+/** One top-row chip: every chip has the same height, shape, padding and text style. */
 @Composable
-private fun SmallChip(icon: ImageVector, label: String, tint: Color, onClick: () -> Unit) {
+private fun TopChip(label: String, onClick: () -> Unit, leading: @Composable () -> Unit) {
     val tap = rememberTap(onClick)
-    Glass(shape = RoundedCornerShape(18.dp), elevation = 6.dp) {
-        Row(Modifier.clickable(onClick = tap).padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, tint = tint, modifier = Modifier.size(15.dp))
-            Spacer(Modifier.width(5.dp))
-            Text(label, style = MaterialTheme.typography.labelMedium, color = VM.Text)
+    val src = rememberPress()
+    Glass(Modifier.pressScale(src), shape = RoundedCornerShape(20.dp), elevation = 6.dp) {
+        Row(
+            Modifier.height(40.dp).clickable(interactionSource = src, indication = androidx.compose.foundation.LocalIndication.current, onClick = tap)
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) { leading() }
+            Spacer(Modifier.width(7.dp))
+            Text(label, style = MaterialTheme.typography.labelLarge, color = VM.Text, maxLines = 1)
         }
     }
 }
+
+@Composable
+private fun SmallChip(icon: ImageVector, label: String, tint: Color, onClick: () -> Unit) =
+    TopChip(label, onClick) { Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp)) }
 
 /** Home, Work, then petrol pumps, EV charging, food, toilets… around you, or the area on screen. */
 @Composable
@@ -484,16 +496,7 @@ private fun NearbyChips(state: UiState, actions: MapActions) {
         items(listOf(com.vimaps.app.data.NearbyCategory.PETROL, com.vimaps.app.data.NearbyCategory.EV, com.vimaps.app.data.NearbyCategory.FOOD,
             com.vimaps.app.data.NearbyCategory.TOILETS, com.vimaps.app.data.NearbyCategory.ATM, com.vimaps.app.data.NearbyCategory.HOSPITAL,
             com.vimaps.app.data.NearbyCategory.PHARMACY, com.vimaps.app.data.NearbyCategory.PARKING)) { c ->
-            Glass(shape = RoundedCornerShape(16.dp), elevation = 6.dp) {
-                Row(
-                    Modifier.clickable { actions.onShowNearby(c) }.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(c.emoji, fontSize = 13.sp)
-                    Spacer(Modifier.width(5.dp))
-                    Text(c.label, style = MaterialTheme.typography.labelMedium, color = VM.Text)
-                }
-            }
+            TopChip(c.label, { actions.onShowNearby(c) }) { Text(c.emoji, fontSize = 14.sp, lineHeight = 16.sp) }
         }
     }
 }
@@ -764,11 +767,12 @@ private fun RideRow(plan: com.vimaps.app.routing.RoutePlan, dest: Place?) {
 /** Square-ish action button: icon over a label. */
 @Composable
 internal fun ActionTile(icon: ImageVector, label: String, modifier: Modifier = Modifier, primary: Boolean = false, tint: Color = VM.Text, onClick: () -> Unit) {
-    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val tap = rememberTap(onClick)
+    val src = rememberPress()
     Column(
-        modifier.height(64.dp).clip(RoundedCornerShape(18.dp))
+        modifier.height(64.dp).pressScale(src).clip(RoundedCornerShape(18.dp))
             .background(if (primary) VM.Accent else Brush.linearGradient(listOf(VM.GlassLight, VM.GlassLight)))
-            .clickable { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove); onClick() },
+            .clickable(interactionSource = src, indication = androidx.compose.foundation.LocalIndication.current, onClick = tap),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
         Icon(icon, null, tint = if (primary) VM.OnAccent else tint, modifier = Modifier.size(22.dp))
@@ -1140,20 +1144,43 @@ private fun NavBanner(state: UiState) {
     val below = g.kind == GuidanceKind.STAY_BELOW
     val p = pulse(700)
     // Solid colours read at a glance: green for turns, amber for flyovers, rose to stay below.
-    val solid = when { fly -> Color(0xFFC27400); below -> Color(0xFF9E1F55); else -> Color(0xFF0B7A62) }
+    val solid by androidx.compose.animation.animateColorAsState(
+        when { fly -> Color(0xFFC27400); below -> Color(0xFF9E1F55); else -> Color(0xFF0B7A62) }, tween(500), label = "bannerColour")
+    // Fills over the last 400 m to the turn.
+    val approach by androidx.compose.animation.core.animateFloatAsState(
+        if (nav.distanceToNext < 400) (1f - (nav.distanceToNext / minOf(400.0, g.legDistance.coerceAtLeast(50.0))).toFloat()).coerceIn(0f, 1f) else 0f,
+        tween(900), label = "approach")
     val then = plan.guidance.getOrNull(nav.nextIndex + 1)?.takeIf { it.atDistance - g.atDistance < 400 && it.kind != GuidanceKind.ARRIVE }
     Column(Modifier.padding(horizontal = 12.dp)) {
         Glass(Modifier.fillMaxWidth().graphicsLayer { if (fly || below) { scaleX = 1f + 0.01f * p; scaleY = 1f + 0.01f * p } },
             brush = Brush.linearGradient(listOf(solid, solid)), shape = RoundedCornerShape(26.dp)) {
-            Column {
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ManeuverIcon(g.kind, g.direction, size = 68.dp, tint = solid, background = Brush.linearGradient(listOf(Color.White, Color.White)))
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(Geo.formatDistance(nav.distanceToNext), color = Color.White, fontWeight = FontWeight.Black, fontSize = 36.sp)
-                        Text(g.title, color = Color.White, style = MaterialTheme.typography.titleLarge, maxLines = 2)
-                        if (fly || below) Text(g.detail, color = Color.White.copy(alpha = 0.88f), style = MaterialTheme.typography.bodySmall, maxLines = 3,
-                            overflow = TextOverflow.Ellipsis)
+            Column(Modifier.animateContentSize(tween(300))) {
+                // A new instruction slides up into place.
+                AnimatedContent(
+                    targetState = nav.nextIndex,
+                    transitionSpec = {
+                        (slideInVertically(tween(350)) { it / 2 } + fadeIn(tween(250))) togetherWith
+                            (slideOutVertically(tween(250)) { -it / 2 } + fadeOut(tween(200)))
+                    },
+                    label = "instruction",
+                ) { idx ->
+                    val item = plan.guidance.getOrNull(idx) ?: g
+                    val itemFly = item.kind == GuidanceKind.FLYOVER_UP || item.kind == GuidanceKind.FLYOVER_DOWN || item.kind == GuidanceKind.STAY_BELOW
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ManeuverIcon(item.kind, item.direction, size = 68.dp, tint = solid, background = Brush.linearGradient(listOf(Color.White, Color.White)))
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(Geo.formatDistance(nav.distanceToNext), color = Color.White, fontWeight = FontWeight.Black, fontSize = 36.sp)
+                            Text(item.title, color = Color.White, style = MaterialTheme.typography.titleLarge, maxLines = 2)
+                            if (itemFly) Text(item.detail, color = Color.White.copy(alpha = 0.88f), style = MaterialTheme.typography.bodySmall, maxLines = 3,
+                                overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                if (approach > 0f) {
+                    Box(Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp).fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
+                        .background(Color.White.copy(alpha = 0.25f))) {
+                        Box(Modifier.fillMaxWidth(approach).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(Color.White))
                     }
                 }
                 then?.let { t ->
@@ -1187,7 +1214,7 @@ private fun NavBanner(state: UiState) {
             Spacer(Modifier.height(8.dp))
             Pill("ON FLYOVER · STAY IN LANE", VM.FlyoverBrush)
         }
-        if (nav.offRoute) {
+        if (nav.offRoute || state.rerouting) {
             Spacer(Modifier.height(8.dp))
             Pill("OFF ROUTE · RECALCULATING", VM.BelowBrush, Color.White)
         }
@@ -1597,8 +1624,10 @@ private fun SettingRow(title: String, subtitle: String, on: Boolean, onToggle: (
 @Composable
 internal fun SmallAction(icon: ImageVector, text: String, tint: Color, onClick: () -> Unit) {
     val tap = rememberTap(onClick)
+    val src = rememberPress()
     Row(
-        Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(14.dp)).background(VM.GlassLight).clickable(onClick = tap).padding(horizontal = 12.dp, vertical = 8.dp),
+        Modifier.heightIn(min = 40.dp).pressScale(src).clip(RoundedCornerShape(14.dp)).background(VM.GlassLight)
+            .clickable(interactionSource = src, indication = androidx.compose.foundation.LocalIndication.current, onClick = tap).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, tint = tint, modifier = Modifier.size(16.dp))
@@ -1628,8 +1657,10 @@ internal fun CloseButton(onClick: () -> Unit) {
 @Composable
 internal fun PrimaryButton(text: String, icon: ImageVector, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val tap = rememberTap(onClick)
+    val src = rememberPress()
     Row(
-        modifier.height(52.dp).clip(RoundedCornerShape(26.dp)).background(VM.Accent).clickable(onClick = tap).padding(horizontal = 20.dp),
+        modifier.height(52.dp).pressScale(src).clip(RoundedCornerShape(26.dp)).background(VM.Accent)
+            .clickable(interactionSource = src, indication = androidx.compose.foundation.LocalIndication.current, onClick = tap).padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
     ) {
         Icon(icon, null, tint = VM.OnAccent, modifier = Modifier.size(20.dp))
@@ -1641,9 +1672,10 @@ internal fun PrimaryButton(text: String, icon: ImageVector, modifier: Modifier =
 @Composable
 internal fun SecondaryButton(text: String, icon: ImageVector, onClick: () -> Unit) {
     val tap = rememberTap(onClick)
+    val src = rememberPress()
     Row(
-        Modifier.height(52.dp).widthIn(min = 120.dp).clip(RoundedCornerShape(26.dp)).background(VM.GlassLight)
-            .border(1.dp, VM.Stroke, RoundedCornerShape(26.dp)).clickable(onClick = tap).padding(horizontal = 18.dp),
+        Modifier.height(52.dp).widthIn(min = 120.dp).pressScale(src).clip(RoundedCornerShape(26.dp)).background(VM.GlassLight)
+            .border(1.dp, VM.Stroke, RoundedCornerShape(26.dp)).clickable(interactionSource = src, indication = androidx.compose.foundation.LocalIndication.current, onClick = tap).padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
     ) {
         Icon(icon, null, tint = VM.Text, modifier = Modifier.size(20.dp))
@@ -1651,6 +1683,19 @@ internal fun SecondaryButton(text: String, icon: ImageVector, onClick: () -> Uni
         Text(text, color = VM.Text, style = MaterialTheme.typography.labelLarge)
     }
 }
+
+/** Shrinks a little while pressed and springs back: put it before clip/background, and pass [src] to clickable. */
+@Composable
+internal fun Modifier.pressScale(src: androidx.compose.foundation.interaction.MutableInteractionSource): Modifier {
+    val pressed by src.collectIsPressedAsState()
+    val scale by androidx.compose.animation.core.animateFloatAsState(
+        if (pressed) 0.94f else 1f,
+        androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 600f), label = "press")
+    return graphicsLayer { scaleX = scale; scaleY = scale }
+}
+
+@Composable
+internal fun rememberPress() = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
 
 /** A click handler that also gives a light haptic tick. */
 @Composable
