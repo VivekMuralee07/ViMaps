@@ -60,6 +60,14 @@ data class MetroNavUi(
     val offTrip: Boolean,
 )
 
+/** A short description and photo of a place, from Wikipedia. */
+data class PlaceInfo(
+    val placeName: String,
+    val title: String,
+    val summary: String?,
+    val photo: androidx.compose.ui.graphics.ImageBitmap? = null,
+)
+
 /** Timetabled departures from one station. */
 data class StationBoardUi(
     val station: String,
@@ -154,6 +162,10 @@ data class UiState(
     val metroAlerts: List<com.vimaps.app.data.MetroAlert> = emptyList(),
     /** Food places panel. */
     val eats: EatsUi? = null,
+    /** Fixed clock for screenshots (null = now). */
+    val clockMillis: Long? = null,
+    /** Wikipedia photo and summary for the open place. */
+    val placeInfo: PlaceInfo? = null,
 ) {
     /** What the From field shows: the chosen start, your GPS position, or the fallback start. */
     val originLabel: String

@@ -54,7 +54,7 @@ fun Glass(
             .shadow(elevation, shape, ambientColor = Color.Black, spotColor = Color.Black)
             .clip(shape)
             .then(if (brush != null) Modifier.background(brush) else Modifier.background(VM.Glass))
-            .border(1.dp, Brush.verticalGradient(listOf(Color(0x40FFFFFF), Color(0x0FFFFFFF))), shape),
+            .border(1.dp, VM.Edge, shape),
         content = content,
     )
 }
@@ -69,7 +69,7 @@ fun RoundGlassButton(
 ) {
     Glass(modifier.size(52.dp), shape = CircleShape, brush = if (active) VM.Accent else null) {
         Box(Modifier.size(52.dp).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription, tint = if (active) VM.Night else VM.Text, modifier = Modifier.size(24.dp))
+            Icon(icon, contentDescription, tint = if (active) VM.OnAccent else VM.Text, modifier = Modifier.size(24.dp))
         }
     }
 }

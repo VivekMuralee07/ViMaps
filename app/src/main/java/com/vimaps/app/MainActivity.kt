@@ -114,7 +114,9 @@ private fun MapHost(vm: MapViewModel, state: com.vimaps.app.ui.UiState) {
                 val screen = map.projection.toScreenLocation(p)
                 // In the route view, tapping a grey alternative selects it.
                 val alt = c.alternativeAt(screen)
-                if (alt != null) {
+                if (c.zoomIntoCluster(screen)) {
+                    // Tapped a group of nearby places: zoomed in on it.
+                } else if (alt != null) {
                     vm.onSelectAlternative(vm.state.value.plans.indexOf(alt))
                 } else {
                     vm.onMapTap(at, c.placeAt(screen, at))
