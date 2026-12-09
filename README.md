@@ -58,6 +58,9 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 - Each step can be tapped to show it on the map. Rides are drawn in the line's colour, walks as dotted lines.
 - Since 1.0.8, metro rides use BMRCL's published timetable (see below). Walks and buses are estimates. The station order comes from OpenStreetMap, downloaded once and cached.
 
+**New in 1.0.18**
+- **Drive directions are much faster.** The route now appears as soon as the road router answers, usually in about a second, like Walk and Metro. Before, ViMaps also waited for an OpenStreetMap flyover lookup that could take tens of seconds when its servers were busy. Flyovers are first marked from the map's own data. The OpenStreetMap lookup then runs in the background with a 15-second limit, and if it finds more, the flyover markings and voice prompts update without redrawing the route. If you've already started navigating, the route is left as it is.
+
 **New in 1.0.17**
 - **Stops in between on metro directions.** Each train leg has a "N stops in between" link that opens a timeline of every station in the line's colour. On the map, every stop on your trip is a dot. The first and last stops are always labelled, and the stops in between get labels from zoom 13 up.
 - **3D flyovers.** Zoom in to about 14.5 or closer and every flyover in view rises off the ground as a concrete deck on piers. It climbs up from each end and sits higher for each level stacked above another; the metro viaduct is at least 12 m up. Your route's own flyover is an amber strip laid on top of the deck. The flat amber line underneath fades to a shadow as you zoom in. OpenStreetMap doesn't record deck heights, so the heights are estimates (6.5 m for a flyover, plus 4.5 m for each level above).

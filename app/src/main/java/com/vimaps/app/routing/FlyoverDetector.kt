@@ -24,10 +24,10 @@ class FlyoverDetector(
     private val http: OkHttpClient = OsrmClient.defaultHttp,
 ) {
     /** Returns null if Overpass could not be reached, so the caller can use a fallback. */
-    fun detectWithOverpass(route: Route): List<Flyover>? {
+    fun detectWithOverpass(route: Route, timeoutSec: Long = 60, rounds: Int = 3): List<Flyover>? {
         if (route.geometry.size < 2) return emptyList()
         val bridges = try {
-            fetchBridges(route)
+            fetchBridges(route, timeoutSec, rounds)
         } catch (e: Exception) {
             return null
         }
@@ -37,8 +37,8 @@ class FlyoverDetector(
     fun detectFromTiles(route: Route, bridges: List<BridgeLine>): List<Flyover> =
         classify(route, stitch(bridges), "map tiles")
 
-    private fun fetchBridges(route: Route): List<BridgeLine> {
-        val sb = StringBuilder("[out:json][timeout:30];\n")
+    private fun fetchBridges(route: Route, timeoutSec: Long, rounds: Int): List<BridgeLine> {
+        val sb = StringBuilder("[out:json][timeout:${minOf(30L, timeoutSec)}];\n")
         val roads = "[highway~\"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|" +
             "motorway_link|trunk_link|primary_link|secondary_link|tertiary_link|living_street|service)$\"]" +
             "[bridge][bridge!=no]"
@@ -57,7 +57,7 @@ class FlyoverDetector(
         sb.append(")").append(roads).append("->.near;\n")
         sb.append(if (route.nodes.isNotEmpty()) "(.on;.near;);" else ".near;").append("\nout body geom;")
 
-        val body = com.vimaps.app.data.Overpass.query(sb.toString(), timeoutSec = 60)
+        val body = com.vimaps.app.data.Overpass.query(sb.toString(), timeoutSec = timeoutSec, rounds = rounds)
         return parseOverpass(body)
     }
 
