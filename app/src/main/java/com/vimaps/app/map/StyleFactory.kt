@@ -65,9 +65,9 @@ object StyleFactory {
                         .put(
                             "paint",
                             JSONObject()
-                                .put("raster-saturation", 0.08)
-                                .put("raster-contrast", 0.10)
-                                .put("raster-brightness-max", 0.97)
+                                .put("raster-saturation", -0.12)
+                                .put("raster-contrast", 0.06)
+                                .put("raster-brightness-max", 0.9)
                                 .put("raster-fade-duration", 350),
                         ),
                 )
@@ -107,9 +107,9 @@ object StyleFactory {
             id == "building-3d" -> styleBuildings(
                 layer,
                 stops = listOf(0 to "#CFC6B8", 15 to "#DDD6CA", 40 to "#ECE6DC", 90 to "#F7F3EC", 160 to "#FFFFFF"),
-                opacity = 0.86,
+                opacity = 0.8,
             )
-            type == "symbol" -> styleLabels(layer, "#FFFFFF", "rgba(8,12,28,0.85)", 1.6)
+            type == "symbol" -> styleLabels(layer, "#FFFFFF", "rgba(8,12,28,0.9)", 1.8)
         }
         return true
     }
@@ -122,16 +122,16 @@ object StyleFactory {
         when {
             id == "background" -> paint.put("background-color", "#EEF1F5")
             id == "natural_earth" -> return false
-            id == "park" -> { paint.put("fill-color", "#C9E7C4"); paint.put("fill-opacity", 0.9); paint.put("fill-outline-color", "#B5DDAF") }
-            id.startsWith("landcover_wood") || id.startsWith("landcover_grass") -> paint.put("fill-color", "#CBE6C0")
+            id == "park" -> { paint.put("fill-color", "#D3EBCD"); paint.put("fill-opacity", 0.9); paint.put("fill-outline-color", "#C2E2BA") }
+            id.startsWith("landcover_wood") || id.startsWith("landcover_grass") -> paint.put("fill-color", "#D5EBCB")
             id == "landuse_residential" -> paint.put("fill-color", "rgba(226,230,238,0.6)")
-            id == "water" -> paint.put("fill-color", "#8CC8FF")
-            id.startsWith("waterway") && type == "line" -> paint.put("line-color", "#8CC8FF")
+            id == "water" -> paint.put("fill-color", "#A9D3F5")
+            id.startsWith("waterway") && type == "line" -> paint.put("line-color", "#A9D3F5")
             id.startsWith("bridge_") && type == "line" -> styleBridge(layer, id, glowOpacity = 1.0)
             id.contains("casing") && type == "line" -> paint.put("line-color", "#D5DAE3")
             id == "road_motorway" || id == "road_trunk_primary" || id.endsWith("motorway_link") ->
-                paint.put("line-color", "#FFD58A")
-            id == "road_secondary_tertiary" || id == "road_link" -> paint.put("line-color", "#FFF1C9")
+                paint.put("line-color", "#F4DDA8")
+            id == "road_secondary_tertiary" || id == "road_link" -> paint.put("line-color", "#FFFFFF")
             id == "building" -> paint.put("fill-color", "#DCE1EA")
             id == "building-3d" -> styleBuildings(
                 layer,

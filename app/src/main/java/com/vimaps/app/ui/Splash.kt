@@ -76,7 +76,7 @@ fun Splash(onFinished: () -> Unit, autoFinish: Boolean = true, frozen: Boolean =
         Modifier
             .fillMaxSize()
             .graphicsLayer { alpha = 1f - exit.value; scaleX = 1f + exit.value * 0.25f; scaleY = 1f + exit.value * 0.25f }
-            .background(Brush.radialGradient(listOf(Color(0xFF15204A), VM.Night), radius = 1400f)),
+            .background(Brush.radialGradient(listOf(Color(0xFF0E3A40), Color(0xFF0A1A2C), VM.Night), radius = 1500f)),
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -110,8 +110,13 @@ fun Splash(onFinished: () -> Unit, autoFinish: Boolean = true, frozen: Boolean =
                     cubicTo(cx + r, cy + r * 0.75f, cx + r * 0.3f, cy + r * 1.4f, cx, cy + r * 2.05f)
                     close()
                 }
-                drawPath(pin, Brush.linearGradient(listOf(VM.Teal, VM.Sky), start = Offset(cx - r, cy - r), end = Offset(cx + r, cy + r * 2)))
-                drawCircle(VM.Night, r * 0.4f, Offset(cx, cy))
+                // Same mark as the app icon: a white pin with the teal navigation arrow inside.
+                drawPath(pin, Color.White)
+                val ah = r * 0.95f
+                val tip = Offset(cx, cy - ah * 0.55f)
+                val notch = Offset(cx, cy + ah * 0.25f)
+                drawPath(Path().apply { moveTo(tip.x, tip.y); lineTo(cx + r * 0.42f, cy + ah * 0.48f); lineTo(notch.x, notch.y); close() }, Color(0xFF0FB49A))
+                drawPath(Path().apply { moveTo(tip.x, tip.y); lineTo(cx - r * 0.42f, cy + ah * 0.48f); lineTo(notch.x, notch.y); close() }, Color(0xFF2EE6C5))
             }
             Spacer(Modifier.height(8.dp))
             Text(

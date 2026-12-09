@@ -58,6 +58,12 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 - Each step can be tapped to show it on the map. Rides are drawn in the line's colour, walks as dotted lines.
 - Since 1.0.8, metro rides use BMRCL's published timetable (see below). Walks and buses are estimates. The station order comes from OpenStreetMap, downloaded once and cached.
 
+**New in 1.0.15: focused polish**
+- **Easier to read in daylight.** City 3D has calmer colours: main roads are a soft sand, other roads white, and water and parks are gentler, so your route stands out. Photo 3D tones the satellite imagery down slightly and gives labels a stronger outline. While driving, the distance and road name in the banner are bigger, and so are the time, arrival and distance in the bottom bar.
+- **Nearest metro on the home sheet.** When a Namma Metro station is within about 1.5 km, the home sheet shows it with the distance, the walking time and the next train each way, in line colours. Tap it for the full station board. The times come from the bundled BMRCL timetable, so the card works offline, but they are scheduled times, not live positions.
+- **Older screens restyled to match:** About and settings (now a draggable sheet with grouped cards), trip history (30-day totals as tiles, an icon per trip), metro navigation (a solid line-colour banner and the same slim bottom bar as driving, with arrival time), the update banner and the arrival card. Text on Yellow Line colours is dark so it stays readable.
+- **New app icon and splash:** a white pin with the teal navigation arrow inside, over an amber flyover arc, on a teal background. The Photo / City / Night picker previews were updated to the new map colours.
+
 **New in 1.0.14**
 - **New location marker.** While navigating you're a teal-and-white arrow that points the way you're going. Otherwise you're a dot with a small heading notch, both on a soft teal glow.
 - **Faster, smarter rerouting.** The old rule only rerouted once you were 70 m from the route. In Bengaluru's grid layouts the next cross road is often closer than that, so a wrong turn could go unnoticed. Now it reroutes after about 4 seconds more than 35–65 m off the route (the limit grows when GPS accuracy is poor), or after about 6 seconds driving the wrong way along it, or straight away when clearly far off. Walking allows 8 seconds. The new route continues in the direction you're heading, and it skips the slow flyover lookup on the Overpass server (flyovers come from the map tiles), so it usually appears within a couple of seconds.

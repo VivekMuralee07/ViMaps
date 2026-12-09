@@ -125,6 +125,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -613,13 +615,17 @@ private fun SearchStatusRow(state: UiState, actions: MapActions) {
 private fun HomeSheet(state: UiState, actions: MapActions) {
     val featured = listOf("Vidhana Soudha", "Cubbon Park", "Lalbagh Botanical Garden", "Bangalore Palace", "UB City", "M. Chinnaswamy Stadium")
         .map { n -> Bengaluru.places.first { it.name == n } }
-    SheetFrame(initial = SheetLevel.HALF, peek = 84.dp, half = 236.dp) {
+    SheetFrame(initial = SheetLevel.HALF, peek = 84.dp, half = if (state.nearbyMetro != null) 372.dp else 236.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Namaskara", color = VM.TextDim, style = MaterialTheme.typography.labelMedium)
                 Text("Explore Bengaluru in 3D", color = VM.Text, style = MaterialTheme.typography.titleLarge)
             }
             Text("Tap any place", color = VM.TextFaint, style = MaterialTheme.typography.labelMedium)
+        }
+        state.nearbyMetro?.let { m ->
+            Spacer(Modifier.height(12.dp))
+            NearbyMetroCard(m) { actions.onPlaceChosen(Place(m.board.station, "Namma Metro station", m.location, Place.Category.TRANSIT)) }
         }
         Spacer(Modifier.height(12.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -638,6 +644,47 @@ private fun HomeSheet(state: UiState, actions: MapActions) {
             Spacer(Modifier.height(16.dp))
             Text("RECENT", color = VM.TextFaint, style = MaterialTheme.typography.labelSmall)
             state.saved.recents.take(8).forEach { p -> HomeRow(Icons.Filled.History, VM.TextDim, p.name, p.area) { actions.onPlaceChosen(p) } }
+        }
+    }
+}
+
+/** Nearest Namma Metro station: how far, and the next train each way, in line colours. */
+@Composable
+private fun NearbyMetroCard(m: NearbyMetroUi, onClick: () -> Unit) {
+    val src = rememberPress()
+    val tap = rememberTap(onClick)
+    val walkMin = kotlin.math.ceil(m.meters * 1.3 / 80.0).toInt().coerceAtLeast(1)
+    Column(
+        Modifier.fillMaxWidth().pressScale(src).clip(RoundedCornerShape(20.dp)).background(VM.GlassLight)
+            .clickable(interactionSource = src, indication = androidx.compose.foundation.LocalIndication.current, onClick = tap).padding(14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(Color(0xFF8E3FBF)), contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.DirectionsSubway, null, tint = Color.White, modifier = Modifier.size(19.dp))
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("NEAREST METRO", color = VM.TextFaint, style = MaterialTheme.typography.labelSmall)
+                Text(m.board.station, color = VM.Text, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text("${Geo.formatDistance(m.meters)} · $walkMin min walk", color = VM.TextDim, style = MaterialTheme.typography.labelMedium)
+        }
+        if (m.board.groups.isEmpty()) {
+            Text("No more trains today.", color = VM.TextDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+        }
+        m.board.groups.take(4).forEach { g ->
+            val c = runCatching { Color(android.graphics.Color.parseColor(g.colour)) }.getOrDefault(VM.Violet)
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(4.dp).height(22.dp).clip(CircleShape).background(c))
+                Spacer(Modifier.width(10.dp))
+                Text("→ ${g.towards}", color = VM.Text, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f))
+                val next = g.next.firstOrNull()
+                Text(
+                    next?.let { val min = (it.sec - m.board.nowSec + 59) / 60; if (min <= 0) "now" else "$min min" } ?: "—",
+                    color = if (g.colour.equals("#FFDF00", true)) VM.Amber else c, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall,
+                )
+            }
         }
     }
 }
@@ -1002,12 +1049,12 @@ private fun TripLegCard(leg: TripLeg, selected: Boolean, onClick: () -> Unit) {
                     TripLegKind.RIDE -> if (leg.mode == TransitMode.BUS) Icons.Filled.DirectionsBus else Icons.Filled.DirectionsSubway
                     TripLegKind.CHANGE -> Icons.Filled.SyncAlt
                 },
-                null, tint = VM.Night, modifier = Modifier.size(22.dp),
+                null, tint = onColour(c), modifier = Modifier.size(22.dp),
             )
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            if (leg.kind == TripLegKind.RIDE && leg.lineName != null) Pill(leg.lineName.uppercase(), Brush.linearGradient(listOf(c, c)), VM.Night)
+            if (leg.kind == TripLegKind.RIDE && leg.lineName != null) Pill(leg.lineName.uppercase(), Brush.linearGradient(listOf(c, c)), onColour(c))
             if (leg.kind == TripLegKind.RIDE) Spacer(Modifier.height(4.dp))
             Text(leg.title, color = VM.Text, style = MaterialTheme.typography.titleSmall)
             Text(leg.detail, color = VM.TextDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp))
@@ -1170,8 +1217,8 @@ private fun NavBanner(state: UiState) {
                         ManeuverIcon(item.kind, item.direction, size = 68.dp, tint = solid, background = Brush.linearGradient(listOf(Color.White, Color.White)))
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(Geo.formatDistance(nav.distanceToNext), color = Color.White, fontWeight = FontWeight.Black, fontSize = 36.sp)
-                            Text(item.title, color = Color.White, style = MaterialTheme.typography.titleLarge, maxLines = 2)
+                            Text(Geo.formatDistance(nav.distanceToNext), color = Color.White, fontWeight = FontWeight.Black, fontSize = 40.sp, lineHeight = 44.sp)
+                            Text(item.title, color = Color.White, fontSize = 22.sp, lineHeight = 27.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
                             if (itemFly) Text(item.detail, color = Color.White.copy(alpha = 0.88f), style = MaterialTheme.typography.bodySmall, maxLines = 3,
                                 overflow = TextOverflow.Ellipsis)
                         }
@@ -1244,15 +1291,15 @@ private fun NavBottom(state: UiState, actions: MapActions) {
     Glass(Modifier.padding(horizontal = 12.dp, vertical = 10.dp).fillMaxWidth(), brush = VM.SheetBrush, shape = RoundedCornerShape(26.dp)) {
         Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(Geo.formatDuration(remainingTime), color = VM.Teal, fontWeight = FontWeight.Black, fontSize = 26.sp)
+                Text(Geo.formatDuration(remainingTime), color = VM.Teal, fontWeight = FontWeight.Black, fontSize = 30.sp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Arrive ${MetroInfo.format(arrive)}", color = VM.Text, style = MaterialTheme.typography.titleSmall)
-                    Text("${Geo.formatDistance(nav.remaining)} · ${plan.destinationName}", color = VM.TextDim, style = MaterialTheme.typography.bodySmall,
+                    Text("Arrive ${MetroInfo.format(arrive)}", color = VM.Text, style = MaterialTheme.typography.titleMedium)
+                    Text("${Geo.formatDistance(nav.remaining)} · ${plan.destinationName}", color = VM.TextDim, style = MaterialTheme.typography.bodyMedium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Box(
-                    Modifier.size(48.dp).clip(CircleShape).background(Color(0xFFE5245A)).clickable(onClick = actions::onStopNavigation),
+                    Modifier.size(52.dp).clip(CircleShape).background(Color(0xFFE5245A)).clickable(onClick = actions::onStopNavigation),
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Filled.Close, "Exit navigation", tint = Color.White, modifier = Modifier.size(24.dp)) }
             }
@@ -1260,7 +1307,7 @@ private fun NavBottom(state: UiState, actions: MapActions) {
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "Ahead: " + nav.poisAhead.joinToString("   ") { (k, d) -> "${k.emoji} ${Geo.formatDistance(d)}" },
-                    color = VM.TextDim, style = MaterialTheme.typography.labelMedium, maxLines = 1,
+                    color = VM.TextDim, style = MaterialTheme.typography.labelLarge, maxLines = 1,
                 )
             }
         }
@@ -1273,32 +1320,42 @@ private fun MetroNavBanner(state: UiState) {
     val trip = state.trip ?: return
     val mn = state.metroNav ?: return
     val leg = trip.legs.getOrNull(mn.legIndex) ?: return
-    val c = legColor(leg)
+    val c = legColor(leg).let { if (leg.kind == TripLegKind.WALK || leg.kind == TripLegKind.CHANGE) Color(0xFF0B7A62) else it }
+    val solid by androidx.compose.animation.animateColorAsState(c, tween(500), label = "metroBanner")
+    val on = onColour(solid)
     Column(Modifier.padding(horizontal = 12.dp)) {
-        Glass(Modifier.fillMaxWidth(), brush = Brush.linearGradient(listOf(c.copy(alpha = 0.92f), Color(0xF20D1838))), shape = RoundedCornerShape(26.dp)) {
+        Glass(Modifier.fillMaxWidth(), brush = Brush.linearGradient(listOf(solid, solid)), shape = RoundedCornerShape(26.dp)) {
+            AnimatedContent(
+                targetState = mn.legIndex to mn.nextStop,
+                transitionSpec = {
+                    (slideInVertically(tween(350)) { it / 2 } + fadeIn(tween(250))) togetherWith (slideOutVertically(tween(250)) { -it / 2 } + fadeOut(tween(200)))
+                },
+                label = "metroStep",
+            ) { _ ->
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(58.dp).clip(RoundedCornerShape(16.dp)).background(Color(0x33FFFFFF)), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(64.dp).clip(RoundedCornerShape(18.dp)).background(Color.White), contentAlignment = Alignment.Center) {
                     Icon(
                         when (leg.kind) {
                             TripLegKind.RIDE -> if (leg.mode == TransitMode.BUS) Icons.Filled.DirectionsBus else Icons.Filled.DirectionsSubway
                             TripLegKind.AUTO -> Icons.Filled.LocalTaxi
                             TripLegKind.CHANGE -> Icons.Filled.SyncAlt
                             TripLegKind.WALK -> Icons.AutoMirrored.Filled.DirectionsWalk
-                        }, null, tint = VM.Text, modifier = Modifier.size(34.dp),
+                        }, null, tint = if (solid.luminance() > 0.6f) Color(0xFF1B2333) else solid, modifier = Modifier.size(36.dp),
                     )
                 }
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     if (leg.kind == TripLegKind.RIDE && mn.nextStop != null) {
-                        Text(if (mn.stopsLeft == 1) "Get off at the next station" else "Next station", color = VM.Text.copy(alpha = 0.85f), style = MaterialTheme.typography.labelLarge)
-                        Text(mn.nextStop, color = VM.Text, fontWeight = FontWeight.Black, fontSize = 24.sp, maxLines = 2)
-                        Text("${mn.stopsLeft} stop${if (mn.stopsLeft == 1) "" else "s"} to ${leg.stopNames.lastOrNull()}", color = VM.Text.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
+                        Text(if (mn.stopsLeft == 1) "Get off at the next station" else "Next station", color = on.copy(alpha = 0.85f), style = MaterialTheme.typography.labelLarge)
+                        Text(mn.nextStop, color = on, fontWeight = FontWeight.Black, fontSize = 26.sp, lineHeight = 30.sp, maxLines = 2)
+                        Text("${mn.stopsLeft} stop${if (mn.stopsLeft == 1) "" else "s"} to ${leg.stopNames.lastOrNull()}", color = on.copy(alpha = 0.85f), style = MaterialTheme.typography.bodyMedium)
                     } else {
-                        Text(Geo.formatDistance(mn.metersLeftInLeg), color = VM.Text, fontWeight = FontWeight.Black, fontSize = 26.sp)
-                        Text(leg.title, color = VM.Text, style = MaterialTheme.typography.titleMedium, maxLines = 2)
-                        Text(leg.detail, color = VM.Text.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                        Text(Geo.formatDistance(mn.metersLeftInLeg), color = on, fontWeight = FontWeight.Black, fontSize = 36.sp)
+                        Text(leg.title, color = on, style = MaterialTheme.typography.titleLarge, maxLines = 2)
+                        Text(leg.detail, color = on.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall, maxLines = 2)
                     }
                 }
+            }
             }
         }
         if (mn.offTrip) { Spacer(Modifier.height(8.dp)); Pill("YOU SEEM TO BE OFF THE PLANNED ROUTE", VM.BelowBrush, Color.White) }
@@ -1308,19 +1365,27 @@ private fun MetroNavBanner(state: UiState) {
 @Composable
 private fun MetroNavBottom(state: UiState, actions: MapActions) {
     val mn = state.metroNav ?: return
-    Glass(Modifier.padding(12.dp).fillMaxWidth(), brush = VM.SheetBrush, shape = RoundedCornerShape(28.dp)) {
-        Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+    val now = state.clockMillis ?: System.currentTimeMillis()
+    val arrive = MetroInfo.clock(now + (mn.minutesLeft * 60_000).toLong()).minuteOfDay
+    Glass(Modifier.padding(horizontal = 12.dp, vertical = 10.dp).fillMaxWidth(), brush = VM.SheetBrush, shape = RoundedCornerShape(26.dp)) {
+        Row(Modifier.padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("≈ " + Geo.formatDuration(mn.minutesLeft * 60), color = VM.Teal, fontWeight = FontWeight.Black, fontSize = 28.sp)
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text("≈ " + Geo.formatDuration(mn.minutesLeft * 60), style = MaterialTheme.typography.headlineSmall.copy(brush = VM.Accent))
-                Text("to ${state.selectedPlace?.name ?: "destination"} · step ${mn.legIndex + 1} of ${state.trip?.legs?.size ?: 0}", color = VM.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                Text("Arrive ≈ ${MetroInfo.format(arrive)}", color = VM.Text, style = MaterialTheme.typography.titleMedium)
+                Text("${state.selectedPlace?.name ?: "Destination"} · step ${mn.legIndex + 1} of ${state.trip?.legs?.size ?: 0}", color = VM.TextDim,
+                    style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Box(
-                Modifier.clip(RoundedCornerShape(20.dp)).background(VM.BelowBrush).clickable(onClick = actions::onStopNavigation)
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-            ) { Text("Exit", color = VM.Text, style = MaterialTheme.typography.labelLarge) }
+                Modifier.size(52.dp).clip(CircleShape).background(Color(0xFFE5245A)).clickable(onClick = actions::onStopNavigation),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Filled.Close, "Exit navigation", tint = Color.White, modifier = Modifier.size(26.dp)) }
         }
     }
 }
+
+/** Readable text colour on a solid background (dark on yellow, white on the rest). */
+internal fun onColour(bg: Color): Color = if (bg.luminance() > 0.6f) Color(0xFF1B2333) else Color.White
 
 /** Road sign with the posted limit, plus your GPS speed (red when you're over the limit). */
 @Composable
@@ -1419,7 +1484,7 @@ private fun ArrivalCard(name: String, actions: MapActions) {
                 Modifier.size(64.dp).graphicsLayer { scaleX = 1f + 0.06f * p; scaleY = 1f + 0.06f * p }
                     .clip(CircleShape).background(VM.Accent),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Filled.CheckCircle, null, tint = VM.Night, modifier = Modifier.size(36.dp)) }
+            ) { Icon(Icons.Filled.CheckCircle, null, tint = VM.OnAccent, modifier = Modifier.size(36.dp)) }
             Spacer(Modifier.height(12.dp))
             Text("You have arrived", color = VM.TextDim, style = MaterialTheme.typography.labelLarge)
             Text(name, color = VM.Text, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -1436,11 +1501,13 @@ private fun ArrivalCard(name: String, actions: MapActions) {
 
 @Composable
 private fun UpdateBanner(u: UpdateUi, actions: MapActions) {
-    Glass(Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp).fillMaxWidth(), brush = Brush.linearGradient(listOf(Color(0xF2402A00), Color(0xF2141A38))), shape = RoundedCornerShape(20.dp)) {
-        Row(Modifier.padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.SystemUpdate, null, tint = VM.Amber, modifier = Modifier.size(20.dp))
+    Glass(Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp).fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
+        Row(Modifier.padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(VM.Amber.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.SystemUpdate, null, tint = VM.Amber, modifier = Modifier.size(19.dp))
+            }
             Spacer(Modifier.width(10.dp))
-            Text("ViMaps ${u.newVersion} is available", color = Color(0xFFF2F5FF), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            Text("ViMaps ${u.newVersion} is available", color = VM.Text, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
             Box(
                 Modifier.clip(RoundedCornerShape(16.dp)).background(VM.FlyoverBrush).clickable(onClick = actions::onUpdateAction)
                     .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -1456,22 +1523,20 @@ private fun UpdateBanner(u: UpdateUi, actions: MapActions) {
 @Composable
 private fun AboutSheet(state: UiState, actions: MapActions) {
     val u = state.update
-    Glass(Modifier.padding(12.dp).fillMaxWidth(), brush = VM.SheetBrush, shape = RoundedCornerShape(28.dp)) {
-        Column(Modifier.heightIn(max = 620.dp).verticalScroll(rememberScrollState()).padding(20.dp)) {
+    SheetFrame(initial = SheetLevel.FULL, peek = 84.dp) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).background(VM.Accent), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.Place, null, tint = VM.Night, modifier = Modifier.size(26.dp))
+                    Icon(Icons.Filled.Place, null, tint = VM.OnAccent, modifier = Modifier.size(26.dp))
                 }
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("ViMaps", style = MaterialTheme.typography.headlineSmall.copy(brush = VM.Accent))
+                    Text("ViMaps", color = VM.Text, style = MaterialTheme.typography.headlineSmall)
                     Text("Version ${u.currentVersion} · Bengaluru in 3D", color = VM.TextDim, style = MaterialTheme.typography.bodySmall)
                 }
                 CloseButton(actions::onCloseAbout)
             }
-            Spacer(Modifier.height(18.dp))
-            Text("APP UPDATES", color = VM.TextFaint, style = MaterialTheme.typography.labelSmall)
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(16.dp))
+            SettingsCard(Icons.Filled.SystemUpdate, VM.Amber, "App updates") {
             val sizeMb = if (u.sizeBytes > 0) String.format(java.util.Locale.US, " (%.1f MB)", u.sizeBytes / 1_048_576.0) else ""
             val (status, color) = when (u.phase) {
                 UpdatePhase.IDLE -> "Tap below to check for a new version." to VM.TextDim
@@ -1505,9 +1570,10 @@ private fun AboutSheet(state: UiState, actions: MapActions) {
                 else -> "Check for updates"
             }
             if (label != null) PrimaryButton(label, Icons.Filled.SystemUpdate, Modifier.fillMaxWidth(), onClick = actions::onUpdateAction)
+            }
 
-            Spacer(Modifier.height(20.dp))
-            Text("MAP", color = VM.TextFaint, style = MaterialTheme.typography.labelSmall)
+            Spacer(Modifier.height(12.dp))
+            SettingsCard(Icons.Filled.Layers, VM.Teal, "Map") {
             SettingRow("Night 3D after sunset", "Switches the map to Night 3D at sunset and back at sunrise", state.settings.autoNight) {
                 actions.onAutoNight(!state.settings.autoNight)
             }
@@ -1523,46 +1589,65 @@ private fun AboutSheet(state: UiState, actions: MapActions) {
                         Box(
                             Modifier.clip(RoundedCornerShape(13.dp)).then(if (on) Modifier.background(VM.Accent) else Modifier)
                                 .clickable { actions.onLabelLanguage(l) }.padding(horizontal = 10.dp, vertical = 6.dp),
-                        ) { Text(l.label, color = if (on) VM.Night else VM.TextDim, style = MaterialTheme.typography.labelMedium) }
+                        ) { Text(l.label, color = if (on) VM.OnAccent else VM.TextDim, style = MaterialTheme.typography.labelMedium) }
                     }
                 }
             }
+            }
 
-            Spacer(Modifier.height(14.dp))
-            TripHistory(state, actions)
-            Spacer(Modifier.height(14.dp))
-            Text("OFFLINE MAP", color = VM.TextFaint, style = MaterialTheme.typography.labelSmall)
-            Spacer(Modifier.height(6.dp))
-            OfflineSection(state.offline, actions)
+            Spacer(Modifier.height(12.dp))
+            SettingsCard(Icons.Filled.History, VM.Sky, "Trip history") { TripHistory(state, actions) }
+            Spacer(Modifier.height(12.dp))
+            SettingsCard(Icons.Filled.CloudDownload, VM.Violet, "Offline map") { OfflineSection(state.offline, actions) }
             Spacer(Modifier.height(14.dp))
             Text(
-                "Free map data © OpenStreetMap contributors · OpenFreeMap · Imagery © Esri, Maxar, Earthstar Geographics · Routing OSRM · Search Photon & Nominatim",
+                "Free map data © OpenStreetMap contributors · OpenFreeMap · Imagery © Esri, Maxar, Earthstar Geographics · Routing OSRM · " +
+                    "Search Photon & Nominatim · Place photos and text from Wikipedia (CC BY-SA) · Metro timetable bmrcl-gtfs (ODbL)",
                 color = VM.TextFaint, style = MaterialTheme.typography.bodySmall,
             )
+    }
+}
+
+/** A settings group: icon tile and title, then its rows, on a soft card. */
+@Composable
+private fun SettingsCard(icon: ImageVector, tint: Color, title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(VM.GlassLight).padding(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).background(tint.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = tint, modifier = Modifier.size(17.dp))
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(title, color = VM.Text, style = MaterialTheme.typography.titleMedium)
         }
+        Spacer(Modifier.height(8.dp))
+        content()
     }
 }
 
 @Composable
 private fun TripHistory(state: UiState, actions: MapActions) {
     val h = state.history
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("TRIP HISTORY", color = VM.TextFaint, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
-        if (h.isNotEmpty()) Text("Clear", color = VM.Teal, style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = actions::onClearHistory).padding(6.dp))
-    }
     if (h.isEmpty()) {
         Text("Drives you navigate with ViMaps appear here, with time, distance and top speed.", color = VM.TextDim, style = MaterialTheme.typography.bodySmall)
         return
     }
     val month = h.filter { System.currentTimeMillis() - it.startMillis < 30L * 24 * 3600_000 }
-    Text(
-        "Last 30 days: ${month.size} drive${if (month.size == 1) "" else "s"} · ${Geo.formatDistance(month.sumOf { it.distanceM })} · ${Geo.formatDuration(month.sumOf { it.durationSec }.toDouble())}",
-        color = VM.Teal, style = MaterialTheme.typography.bodySmall,
-    )
+    Text("LAST 30 DAYS", color = VM.TextFaint, style = MaterialTheme.typography.labelSmall)
+    Spacer(Modifier.height(6.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        StatTile("${month.size}", if (month.size == 1) "drive" else "drives", Modifier.weight(1f))
+        StatTile(Geo.formatDistance(month.sumOf { it.distanceM }), "driven", Modifier.weight(1f))
+        StatTile(Geo.formatDuration(month.sumOf { it.durationSec }.toDouble()), "at the wheel", Modifier.weight(1f))
+    }
+    Spacer(Modifier.height(6.dp))
     val fmt = java.text.SimpleDateFormat("d MMM, h:mm a", java.util.Locale.US).apply { timeZone = MetroInfo.IST }
     h.take(8).forEach { t ->
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(34.dp).clip(CircleShape).background((if (t.arrived) VM.Teal else VM.Amber).copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+                Icon(if (t.arrived) Icons.Filled.CheckCircle else Icons.Filled.DirectionsCar, null, tint = if (t.arrived) VM.Teal else VM.Amber,
+                    modifier = Modifier.size(18.dp))
+            }
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text("${t.from} → ${t.to}", color = VM.Text, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(fmt.format(java.util.Date(t.startMillis)) + (if (t.arrived) "" else " · stopped early"), color = VM.TextDim, style = MaterialTheme.typography.bodySmall)
@@ -1572,6 +1657,16 @@ private fun TripHistory(state: UiState, actions: MapActions) {
                 if (t.maxKmh > 0) Text("top ${t.maxKmh} km/h", color = VM.TextDim, style = MaterialTheme.typography.labelSmall)
             }
         }
+    }
+    Text("Clear history", color = VM.Teal, style = MaterialTheme.typography.labelMedium,
+        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = actions::onClearHistory).padding(vertical = 8.dp, horizontal = 4.dp))
+}
+
+@Composable
+private fun StatTile(value: String, label: String, modifier: Modifier = Modifier) {
+    Column(modifier.clip(RoundedCornerShape(14.dp)).background(VM.GlassLight).padding(horizontal = 10.dp, vertical = 8.dp)) {
+        Text(value, color = VM.Text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(label, color = VM.TextDim, style = MaterialTheme.typography.labelSmall, maxLines = 1)
     }
 }
 

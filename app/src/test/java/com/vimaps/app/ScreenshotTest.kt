@@ -92,8 +92,15 @@ class ScreenshotTest {
     )
     @Test fun cityHomeSheet() {
         val p = { n: String -> Bengaluru.places.first { it.name == n } }
+        fun dep(line: String, colour: String, to: String, inMin: Int) =
+            com.vimaps.app.data.MetroTimetable.Departure(line, line, colour, to, 18 * 3600 + inMin * 60)
+        val board = com.vimaps.app.ui.StationBoardUi("Sir M. Visvesvaraya Station, Central College", listOf(
+            com.vimaps.app.data.MetroTimetable.BoardGroup("Purple Line", "#8E3FBF", "Whitefield (Kadugodi)", listOf(dep("Purple Line", "#8E3FBF", "Whitefield (Kadugodi)", 3)), null, null),
+            com.vimaps.app.data.MetroTimetable.BoardGroup("Purple Line", "#8E3FBF", "Challaghatta", listOf(dep("Purple Line", "#8E3FBF", "Challaghatta", 6)), null, null),
+        ), 18 * 3600)
         shot("22_home_city", "city_3d", UiState(
             showSplash = false, mode = MapMode.CITY_3D,
+            nearbyMetro = com.vimaps.app.ui.NearbyMetroUi(board, com.vimaps.app.data.LatLon(12.9740, 77.5843), 650.0),
             saved = com.vimaps.app.data.Saved(home = p("Jayanagar 4th Block"), work = p("Manyata Tech Park"),
                 recents = listOf(p("Kempegowda International Airport"), p("Orion Mall"))),
         ))

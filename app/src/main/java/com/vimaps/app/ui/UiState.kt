@@ -77,6 +77,14 @@ data class StationBoardUi(
     val validUntil: String? = null,
 )
 
+/** The metro station nearest to you (within walking distance), for the home sheet. */
+data class NearbyMetroUi(
+    val board: StationBoardUi,
+    val location: com.vimaps.app.data.LatLon,
+    /** Straight-line metres from you. */
+    val meters: Double,
+)
+
 enum class EatFilter(val label: String) { OPEN_NOW("Open now"), VEG("Veg only"), CAFE("Cafés"), MEALS("Meals"), QUICK("Quick bites") }
 
 data class EatsUi(
@@ -168,6 +176,7 @@ data class UiState(
     val clockMillis: Long? = null,
     /** Wikipedia photo and summary for the open place. */
     val placeInfo: PlaceInfo? = null,
+    val nearbyMetro: NearbyMetroUi? = null,
 ) {
     /** What the From field shows: the chosen start, your GPS position, or the fallback start. */
     val originLabel: String
