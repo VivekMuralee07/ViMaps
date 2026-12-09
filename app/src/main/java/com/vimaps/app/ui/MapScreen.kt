@@ -63,6 +63,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DirectionsSubway
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
@@ -157,6 +158,7 @@ fun MapScreen(
     mapContent: @Composable () -> Unit,
     animateSplash: Boolean = true,
     initialLayers: Boolean = false,
+    initialMetroOpen: Boolean = false,
 ) {
     // Keep the screen on while driving.
     val view = LocalView.current
@@ -180,6 +182,7 @@ fun MapScreen(
     VM.light = state.mode == MapMode.CITY_3D && !navigating && !previewing && !state.showSplash
     VM.night = state.mode == MapMode.NIGHT_3D
     var showLayers by remember { mutableStateOf(initialLayers) }
+    var metroOpen by remember { mutableStateOf(initialMetroOpen) }
     Box(Modifier.fillMaxSize().background(VM.Night)) {
         mapContent()
 
@@ -261,7 +264,8 @@ fun MapScreen(
                 when (sheet) {
                     "preview" -> FlyThroughHud(state, actions)
                     "eats" -> EatsPanel(state, actions)
-                    Sheet.NONE -> if (!state.searchActive && !state.showAbout) HomeSheet(state, actions) else Spacer(Modifier.height(1.dp))
+                    Sheet.NONE -> if (!state.searchActive && !state.showAbout && state.nearbyMetro != null) NearbyMetroButton(state, actions, metroOpen) { metroOpen = it }
+                        else Spacer(Modifier.height(1.dp))
                     Sheet.PLACE -> state.selectedPlace?.let { PlaceCard(it, state, actions) }
                     Sheet.ROUTE -> RouteSheet(state, actions)
                     Sheet.NAVIGATING -> when {
@@ -611,39 +615,58 @@ private fun SearchStatusRow(state: UiState, actions: MapActions) {
 // ===================================================================== bottom
 
 /** Home panel: Explore landmarks; pull up for saved places and recent searches. */
+/**
+ * Home screen: no bottom sheet, just the map. When a metro station is within walking distance,
+ * a small button at the bottom left shows it and the next train; tap it for the departures.
+ */
 @Composable
-private fun HomeSheet(state: UiState, actions: MapActions) {
-    val featured = listOf("Vidhana Soudha", "Cubbon Park", "Lalbagh Botanical Garden", "Bangalore Palace", "UB City", "M. Chinnaswamy Stadium")
-        .map { n -> Bengaluru.places.first { it.name == n } }
-    SheetFrame(initial = SheetLevel.HALF, peek = 84.dp, half = if (state.nearbyMetro != null) 372.dp else 236.dp) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Namaskara", color = VM.TextDim, style = MaterialTheme.typography.labelMedium)
-                Text("Explore Bengaluru in 3D", color = VM.Text, style = MaterialTheme.typography.titleLarge)
+private fun NearbyMetroButton(state: UiState, actions: MapActions, open: Boolean, onOpen: (Boolean) -> Unit) {
+    val m = state.nearbyMetro ?: return
+    val openStation = { onOpen(false); actions.onPlaceChosen(Place(m.board.station, "Namma Metro station", m.location, Place.Category.TRANSIT)) }
+    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
+        AnimatedContent(
+            targetState = open,
+            transitionSpec = { (fadeIn(tween(220)) + androidx.compose.animation.scaleIn(tween(220), initialScale = 0.92f)) togetherWith fadeOut(tween(150)) },
+            contentAlignment = Alignment.BottomStart,
+            label = "metroButton",
+        ) { expanded ->
+            if (expanded) {
+                Glass(Modifier.fillMaxWidth(), brush = VM.SheetBrush, shape = RoundedCornerShape(24.dp)) {
+                    Column(Modifier.padding(10.dp)) {
+                        NearbyMetroCard(m, openStation)
+                        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            SmallAction(Icons.Filled.Schedule, "All departures", VM.Teal, openStation)
+                            Spacer(Modifier.weight(1f))
+                            CloseButton { onOpen(false) }
+                        }
+                    }
+                }
+            } else {
+                val g = m.board.groups.firstOrNull()
+                val next = g?.next?.firstOrNull()?.let { val min = (it.sec - m.board.nowSec + 59) / 60; if (min <= 0) "now" else "$min min" }
+                val c = g?.let { runCatching { Color(android.graphics.Color.parseColor(it.colour)) }.getOrNull() } ?: VM.Violet
+                val src = rememberPress()
+                val tap = rememberTap { onOpen(true) }
+                Glass(Modifier.pressScale(src), shape = RoundedCornerShape(22.dp), elevation = 8.dp) {
+                    Row(
+                        Modifier.height(44.dp).clickable(interactionSource = src, indication = androidx.compose.foundation.LocalIndication.current, onClick = tap)
+                            .padding(start = 6.dp, end = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(32.dp).clip(CircleShape).background(Color(0xFF8E3FBF)), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.DirectionsSubway, "Nearest metro", tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(m.board.station.substringBefore(",").substringBefore(" ("), color = VM.Text, style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 170.dp))
+                        if (next != null) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(next, color = if (g.colour.equals("#FFDF00", true)) VM.Amber else c, fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
             }
-            Text("Tap any place", color = VM.TextFaint, style = MaterialTheme.typography.labelMedium)
-        }
-        state.nearbyMetro?.let { m ->
-            Spacer(Modifier.height(12.dp))
-            NearbyMetroCard(m) { actions.onPlaceChosen(Place(m.board.station, "Namma Metro station", m.location, Place.Category.TRANSIT)) }
-        }
-        Spacer(Modifier.height(12.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(featured) { p -> LandmarkCard(p) { actions.onPlaceChosen(p) } }
-        }
-        val saved = listOfNotNull(state.saved.home?.let { Triple(Icons.Filled.Home, "Home", it) }, state.saved.work?.let { Triple(Icons.Filled.Work, "Work", it) }) +
-            state.saved.favorites.map { Triple(Icons.Filled.Star, it.name, it) }
-        if (saved.isNotEmpty()) {
-            Spacer(Modifier.height(16.dp))
-            Text("SAVED", color = VM.TextFaint, style = MaterialTheme.typography.labelSmall)
-            saved.take(8).forEach { (icon, title, p) ->
-                HomeRow(icon, if (icon == Icons.Filled.Star) VM.Amber else VM.Teal, title, if (title == p.name) p.area else p.area.ifBlank { p.name }) { actions.onPlaceChosen(p) }
-            }
-        }
-        if (state.saved.recents.isNotEmpty()) {
-            Spacer(Modifier.height(16.dp))
-            Text("RECENT", color = VM.TextFaint, style = MaterialTheme.typography.labelSmall)
-            state.saved.recents.take(8).forEach { p -> HomeRow(Icons.Filled.History, VM.TextDim, p.name, p.area) { actions.onPlaceChosen(p) } }
         }
     }
 }
