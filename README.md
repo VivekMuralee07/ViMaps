@@ -58,6 +58,9 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 - Each step can be tapped to show it on the map. Rides are drawn in the line's colour, walks as dotted lines.
 - Since 1.0.8, metro rides use BMRCL's published timetable (see below). Walks and buses are estimates. The station order comes from OpenStreetMap, downloaded once and cached.
 
+**New in 1.0.11**
+- The top bar is now one row: Home, Work, then the Nearby chips (Petrol, EV charging, Food, Toilets, ATM, Hospitals, Pharmacy, Parking). The Metro toggle and quick places moved out. Turn the Metro overlay on or off in About → Namma Metro.
+
 **New in 1.0.10**
 - **Fix: Nearby searches (food, petrol, …) found nothing.** The public Overpass server (overpass-api.de) now refuses most app traffic ("at capacity" / "banned"), so 1.0.9's retries couldn't help. Nearby places now come from [Photon](https://photon.komoot.io), the OpenStreetMap search service ViMaps already uses for the search box. It lists places of a type around a point, nearest first, in about a second. Cuisine, veg, opening hours, brand and fuel details are still filled in from Overpass when it answers. When it doesn't, the list shows names, types and distances only.
 - Petrol pumps, EV chargers and toilets *along the route* fall back to Photon the same way. Speed limits and speed cameras still need Overpass, so they only appear when it answers.
