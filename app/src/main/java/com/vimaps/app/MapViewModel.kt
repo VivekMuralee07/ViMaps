@@ -118,7 +118,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     private var timetable: com.vimaps.app.data.MetroTimetable? = null
     private val alertsClient = com.vimaps.app.data.MetroAlertsClient()
     private var alertsAt = 0L
-    private val eatsClient = com.vimaps.app.data.EatsClient()
+    private val eatsClient = com.vimaps.app.data.EatsClient(tiles = com.vimaps.app.data.TilePois.withDiskCache(getApplication<Application>().cacheDir))
+    /** Radius the current Nearby list was fetched for (the larger one may be fetched on demand). */
+    private var nearbyFetched = 0
     private val wiki = com.vimaps.app.data.WikiClient()
     private var wikiJob: Job? = null
     private var eatsJob: Job? = null
@@ -436,30 +438,48 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         send(MapCommand.ShowEats(emptyList()))
         eatsJob?.cancel()
         eatsJob = viewModelScope.launch {
-            val radius = ui.category.radii.last()
-            val r = withContext(Dispatchers.IO) { runCatching { eatsClient.find(ui.centre, radius, ui.category) } }
-            _state.update { st ->
-                val e = st.eats?.takeIf { it.category == ui.category && it.centre == ui.centre } ?: return@update st
-                r.fold(
-                    { list -> st.copy(eats = e.copy(all = list, loading = false, error = null)) },
-                    { err ->
-                        st.copy(eats = e.copy(loading = false, error = if (err is java.io.IOException && err.message?.contains("busy") == true)
-                            "The free OpenStreetMap servers are busy right now. Tap Try again in a few seconds."
-                            else "Couldn't load places. Check your internet connection, then tap Try again."))
-                    },
-                )
+            // Smaller radius first, so the list appears straight away; then the larger one if
+            // it's only a few more map tiles (the 5 km petrol/EV circle is fetched on demand).
+            val small = ui.radius
+            val big = ui.category.radii.last()
+            val r = withContext(Dispatchers.IO) { runCatching { eatsClient.find(ui.centre, small, ui.category) } }
+            nearbyFetched = small
+            applyNearby(ui, r)
+            if (r.isFailure) return@launch
+            var radius = small
+            if (big > small && com.vimaps.app.data.TilePois.tilesAround(ui.centre, big.toDouble()).size <= 9) {
+                val more = withContext(Dispatchers.IO) { runCatching { eatsClient.find(ui.centre, big, ui.category) } }
+                if (more.isSuccess) { nearbyFetched = big; radius = big; applyNearby(ui, more) }
             }
-            showEatMarkers()
-            // Then fill in cuisine, hours, veg, brand… when an Overpass server answers.
-            val basic = r.getOrNull() ?: return@launch
-            if (eatsClient.cached(ui.centre, radius, ui.category) != null && basic.any { it.hours != null || it.cuisine.isNotEmpty() || it.details.isNotEmpty() }) return@launch
-            val rich = withContext(Dispatchers.IO) { eatsClient.details(basic, ui.centre, radius, ui.category) } ?: return@launch
-            _state.update { st ->
-                val e = st.eats?.takeIf { it.category == ui.category && it.centre == ui.centre } ?: return@update st
-                st.copy(eats = e.copy(all = rich))
-            }
-            showEatMarkers()
+            enrichNearby(ui, radius)
         }
+    }
+
+    private fun applyNearby(ui: com.vimaps.app.ui.EatsUi, r: Result<List<com.vimaps.app.data.Eatery>>) {
+        _state.update { st ->
+            val e = st.eats?.takeIf { it.category == ui.category && it.centre == ui.centre } ?: return@update st
+            r.fold(
+                { list -> st.copy(eats = e.copy(all = list, loading = false, error = null)) },
+                { err ->
+                    st.copy(eats = e.copy(loading = false, error = if (err is java.io.IOException && err.message?.contains("busy") == true)
+                        "The free OpenStreetMap servers are busy right now. Tap Try again in a few seconds."
+                        else "Couldn't load places. Check your internet connection, then tap Try again."))
+                },
+            )
+        }
+        showEatMarkers()
+    }
+
+    /** Then fill in cuisine, hours, veg, brand… when an Overpass server answers (in the background). */
+    private suspend fun enrichNearby(ui: com.vimaps.app.ui.EatsUi, radius: Int) {
+        val basic = _state.value.eats?.takeIf { it.category == ui.category && it.centre == ui.centre }?.all ?: return
+        if (eatsClient.cached(ui.centre, radius, ui.category) != null && basic.any { it.hours != null || it.cuisine.isNotEmpty() || it.details.isNotEmpty() }) return
+        val rich = withContext(Dispatchers.IO) { eatsClient.details(basic, ui.centre, radius, ui.category) } ?: return
+        _state.update { st ->
+            val e = st.eats?.takeIf { it.category == ui.category && it.centre == ui.centre } ?: return@update st
+            st.copy(eats = e.copy(all = rich))
+        }
+        showEatMarkers()
     }
 
     private fun showEatMarkers() {
@@ -470,6 +490,18 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     override fun onEatsRadius(meters: Int) {
         _state.update { it.copy(eats = it.eats?.copy(radius = meters, selectedId = null)) }
         showEatMarkers()
+        val e = _state.value.eats ?: return
+        if (meters > nearbyFetched && !e.loading) {
+            // The wider circle wasn't fetched up front: get it now, keeping the current list meanwhile.
+            _state.update { it.copy(eats = e.copy(loading = true)) }
+            eatsJob?.cancel()
+            eatsJob = viewModelScope.launch {
+                val r = withContext(Dispatchers.IO) { runCatching { eatsClient.find(e.centre, meters, e.category) } }
+                if (r.isSuccess) nearbyFetched = meters
+                applyNearby(e, r.recoverCatching { if (e.all.isNotEmpty()) e.all else throw it })
+                if (r.isSuccess) enrichNearby(e, meters)
+            }
+        }
     }
 
     override fun onEatsFilter(f: com.vimaps.app.ui.EatFilter) {
@@ -1166,7 +1198,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
             return
         }
         val me = _state.value.myLocation
-        send(MapCommand.FlyTo(if (me != null && Bengaluru.contains(me)) CameraSpec(me, 16.6, 60.0, 0.0) else Bengaluru.home))
+        send(MapCommand.FlyTo(if (me != null) myCamera(me) else Bengaluru.home))
     }
 
     override fun onToggleVoice() = _state.update { it.copy(voiceOn = !it.voiceOn) }

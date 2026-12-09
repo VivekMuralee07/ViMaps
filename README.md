@@ -58,6 +58,10 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 - Each step can be tapped to show it on the map. Rides are drawn in the line's colour, walks as dotted lines.
 - Since 1.0.8, metro rides use BMRCL's published timetable (see below). Walks and buses are estimates. The station order comes from OpenStreetMap, downloaded once and cached.
 
+**New in 1.0.19**
+- **Opens on your location.** The opening flight now ends at your location instead of Vidhana Soudha. If GPS needs a moment, the map flies there as soon as the first fix arrives, unless you've already moved the map. Coming back to the app from the background also recentres on you when no place or route is open. The Locate button works outside Bengaluru too.
+- **Food, petrol, hospital and the other Nearby searches load in under a second** (about 0.2–0.8 s in tests, down from about 30 s). Places are now read straight from the map's own OpenFreeMap tiles, which are cached on the phone, so repeat searches in the same area need no download. The free search server (Photon) is only a fallback now. The list is also more complete, because Photon returned at most 50 places per search. Cuisine, opening hours and phone numbers still come from OpenStreetMap's Overpass servers and fill in a few seconds later in the background. The 5 km petrol and EV circle is downloaded when you pick it.
+
 **New in 1.0.18**
 - **Drive directions are much faster.** The route now appears as soon as the road router answers, usually in about a second, like Walk and Metro. Before, ViMaps also waited for an OpenStreetMap flyover lookup that could take tens of seconds when its servers were busy. Flyovers are first marked from the map's own data. The OpenStreetMap lookup then runs in the background with a 15-second limit, and if it finds more, the flyover markings and voice prompts update without redrawing the route. If you've already started navigating, the route is left as it is.
 

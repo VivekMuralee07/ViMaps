@@ -94,7 +94,11 @@ data class Eatery(
 class EatsClient(
     private val http: OkHttpClient = com.vimaps.app.routing.OsrmClient.defaultHttp,
     private val photonUrl: String = "https://photon.komoot.io/reverse",
+    private val tiles: TilePois? = null,
 ) {
+    /** Photon is only a fallback now: don't wait long for it. */
+    private val photonHttp = http.newBuilder().callTimeout(12, TimeUnit.SECONDS).build()
+
     private val cache = LinkedHashMap<String, Pair<Long, List<Eatery>>>()
     private fun key(centre: LatLon, radius: Int, category: NearbyCategory) =
         String.format(java.util.Locale.US, "%s,%.4f,%.4f,%d", category.name, centre.lat, centre.lon, radius)
@@ -104,11 +108,12 @@ class EatsClient(
         synchronized(cache) { cache[key(centre, radius, category)] }?.takeIf { System.currentTimeMillis() - it.first < 30 * 60_000 }?.second
 
     /**
-     * Finds places quickly from Photon (komoot's OpenStreetMap search, which can list places of a
-     * type around a point). Falls back to Overpass if Photon is unreachable.
+     * Finds places quickly: first from the map's own vector tiles (fast and cached, see
+     * [TilePois]), then from Photon (komoot's OpenStreetMap search), then Overpass.
      */
     fun find(centre: LatLon, radius: Int, category: NearbyCategory): List<Eatery> {
         cached(centre, radius, category)?.let { return it }
+        tiles?.let { t -> runCatching { t.find(centre, radius, category) }.getOrNull()?.let { return it } }
         val photon = runCatching {
             // One request per group: Photon returns at most 50 per request, nearest first.
             val pool = java.util.concurrent.Executors.newFixedThreadPool(category.photonGroups.size)
@@ -147,7 +152,7 @@ class EatsClient(
             .apply { tags.forEach { addQueryParameter("osm_tag", it) } }
             .build()
         val req = Request.Builder().url(url).header("User-Agent", com.vimaps.app.routing.OsrmClient.USER_AGENT).build()
-        return http.newCall(req).execute().use { r ->
+        return photonHttp.newCall(req).execute().use { r ->
             if (!r.isSuccessful) throw IOException("Photon HTTP ${r.code}")
             r.body?.string() ?: throw IOException("Empty Photon response")
         }
