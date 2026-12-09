@@ -33,4 +33,18 @@ class LivePlacesTest {
         println("Along route: ${ex.pois.size} in ${System.currentTimeMillis() - t} ms: " + ex.pois.take(5).joinToString { "${it.name} @${it.along.toInt()} m" })
         assertTrue(ex.pois.isNotEmpty())
     }
+
+    @Test
+    fun wikipediaFindsLandmarksButNotRandomPlaces() {
+        assumeTrue(System.getenv("LIVE") == "1")
+        val w = com.vimaps.app.data.WikiClient()
+        val vs = com.vimaps.app.data.Bengaluru.places.first { it.name == "Vidhana Soudha" }
+        val page = w.lookup(vs.name, vs.location)
+        println("Vidhana Soudha -> ${page?.title} | ${page?.imageUrl}")
+        assertTrue(page?.imageUrl != null)
+        println("Naturals -> " + w.lookup("Naturals", LatLon(12.9320, 77.6900))?.title)
+        val img = w.image(page!!.imageUrl!!)
+        println("image bytes ${img.size}")
+        assertTrue(img.size > 10_000)
+    }
 }

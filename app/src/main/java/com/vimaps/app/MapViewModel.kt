@@ -51,6 +51,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.graphics.asImageBitmap
 
 /** One-off instructions for the map (camera moves, route drawing...). */
 sealed interface MapCommand {
@@ -114,6 +115,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     private val alertsClient = com.vimaps.app.data.MetroAlertsClient()
     private var alertsAt = 0L
     private val eatsClient = com.vimaps.app.data.EatsClient()
+    private val wiki = com.vimaps.app.data.WikiClient()
+    private var wikiJob: Job? = null
     private var eatsJob: Job? = null
     private var lastAutoNight: Boolean? = null
     private var lastFixAt = 0L
@@ -311,6 +314,23 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         _state.update { it.copy(selectedPlace = place, query = place.name, searchActive = false, searchStatus = SearchStatus.IDLE, sheet = Sheet.PLACE) }
         send(MapCommand.PreviewDestination(place.location, fly))
         onRefreshBoard()
+        loadPlaceInfo(place)
+    }
+
+    /** Wikipedia summary and photo for the open place, when there's an article about it. */
+    private fun loadPlaceInfo(place: Place) {
+        wikiJob?.cancel()
+        if (_state.value.placeInfo?.placeName != place.name) _state.update { it.copy(placeInfo = null) }
+        if (place.category == Place.Category.CUSTOM && place.area == "Looking up address…") return
+        wikiJob = viewModelScope.launch {
+            val page = withContext(Dispatchers.IO) { runCatching { wiki.lookup(place.name, place.location) }.getOrNull() } ?: return@launch
+            _state.update { it.copy(placeInfo = com.vimaps.app.ui.PlaceInfo(place.name, page.title, page.extract)) }
+            val url = page.imageUrl ?: return@launch
+            val bmp = withContext(Dispatchers.IO) {
+                runCatching { wiki.image(url).let { b -> android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size) } }.getOrNull()
+            } ?: return@launch
+            _state.update { st -> if (st.placeInfo?.placeName == place.name) st.copy(placeInfo = st.placeInfo.copy(photo = bmp.asImageBitmap())) else st }
+        }
     }
 
     // ------------------------------------------------------------ metro timetable & alerts
@@ -486,6 +506,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
                 }
                 st.copy(selectedPlace = better, query = better.name)
             }
+            _state.value.selectedPlace?.let { if (it.name != first.name && _state.value.sheet == Sheet.PLACE) loadPlaceInfo(it) }
         }
     }
 

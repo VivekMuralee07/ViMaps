@@ -3,9 +3,9 @@
 A personal Android map app in Kotlin that shows Bengaluru in 3D, with detailed directions and clear flyover guidance.
 It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) and costs nothing to run: every map, imagery, routing and search service it uses is free and needs no API key.
 
-| Splash | Opening: Photo 3D | City 3D | Night 3D | Route with flyover | Tapped place |
-|---|---|---|---|---|---|
-| ![](docs/screenshots/0_splash.png) | ![](docs/screenshots/1_opening_photo_3d.png) | ![](docs/screenshots/2_opening_city_3d.png) | ![](docs/screenshots/3_opening_night_3d.png) | ![](docs/screenshots/4_route_flyover.png) | ![](docs/screenshots/5_tapped_place.png) |
+| Splash | Opening: Photo 3D | City 3D | Night 3D | Map style picker | Home sheet (City) | Route with flyover | Tapped place | Place card (City) |
+|---|---|---|---|---|---|---|---|---|
+| ![](docs/screenshots/0_splash.png) | ![](docs/screenshots/1_opening_photo_3d.png) | ![](docs/screenshots/2_opening_city_3d.png) | ![](docs/screenshots/3_opening_night_3d.png) | ![](docs/screenshots/20_layers_picker.png) | ![](docs/screenshots/22_home_city.png) | ![](docs/screenshots/4_route_flyover.png) | ![](docs/screenshots/5_tapped_place.png) | ![](docs/screenshots/21_place_card_city.png) |
 
 | Route options | Metro directions | Next trains at a station | Food nearby | Petrol & more nearby | Metro navigation | Full-screen 3D preview | Saved places | Driving: lanes, speed, camera | Arrived | Settings & offline map | Trip history |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -57,6 +57,15 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 - If no station is within about 1.5 km, it suggests an auto or cab for that part instead. For short trips it says walking is quicker.
 - Each step can be tapped to show it on the map. Rides are drawn in the line's colour, walks as dotted lines.
 - Since 1.0.8, metro rides use BMRCL's published timetable (see below). Walks and buses are estimates. The station order comes from OpenStreetMap, downloaded once and cached.
+
+**New in 1.0.12: design refresh**
+- **More map, less clutter.** The top is just the search bar and one chip row. The Photo / City / Night switch moved behind the layers button in the search bar, which opens a picker with a preview of each style.
+- **One bottom sheet for everything.** Home, place, route and Nearby panels share one draggable sheet. Drag the handle (or tap it) to switch between a slim peek, half height and nearly full screen. When nothing is selected, the sheet shows Explore, your saved places and recent searches.
+- **Light panels on City 3D**, dark panels on Photo and Night. One accent colour (teal), amber for flyovers, rose for alerts, and fewer gradients.
+- **Clearer driving screen.** A big solid-colour banner shows the distance and the road, with a "Then…" line when the next turn is close. A slim bottom bar shows the time left, arrival time and distance. The junction view and speed sign stay in fixed spots, and the map buttons move to the bottom right so they don't cover the banner.
+- **Place cards** show a photo and a short summary from Wikipedia when the place has an article nearby with the same name. Most landmarks do; shops and roads usually don't, and then the card just has no photo. Every card has the same actions: Directions, Save, Share (an OpenStreetMap link) and Nearby.
+- **Nearby markers group together** into a numbered bubble when they're close; tap a bubble to zoom in on it. The selected place never disappears into a group.
+- Bigger buttons and chips, a light vibration on taps, and smoother sheet transitions.
 
 **New in 1.0.11**
 - The top bar is now one row: Home, Work, then the Nearby chips (Petrol, EV charging, Food, Toilets, ATM, Hospitals, Pharmacy, Parking). The Metro toggle and quick places moved out. Turn the Metro overlay on or off in About → Namma Metro.
@@ -179,6 +188,7 @@ The MapLibre native GL map can't render inside the JVM screenshot tool. So the s
 | Landmark shapes | Overpass API (OpenStreetMap) | `data/Landmarks.kt` |
 | Trip history | On the phone (SharedPreferences) | `data/SavedPlaces.kt` |
 | Metro timetable (all lines) | [bmrcl-gtfs](https://github.com/Vonter/bmrcl-gtfs) (ODbL), from BMRCL's published timetables; bundled, refreshed weekly | `data/MetroTimetable.kt`, `routing/TimetableTrip.kt` |
+| Place photos and summaries | [Wikipedia](https://en.wikipedia.org) API (text CC BY-SA; photos from Wikimedia Commons under their own licences) | `data/Wiki.kt` |
 | Metro disruption alerts | Community GTFS-Realtime feed ([India_GTFS](https://github.com/reclaimchennai/India_GTFS)), from BMRCL's posts on X; unofficial | `data/MetroAlerts.kt` |
 | Food, petrol, EV, toilets, ATMs, hospitals, pharmacies, parking nearby | Photon (OpenStreetMap), details from Overpass when available | `data/Eats.kt`, `ui/FoodAndTrains.kt` |
 | OpenStreetMap lookups (all of the above) | overpass-api.de, with overpass.private.coffee and maps.mail.ru as fallbacks; at most 2 requests per server at a time | `data/Overpass.kt` |

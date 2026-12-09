@@ -48,10 +48,10 @@ class ScreenshotTest {
         Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
     }
 
-    private fun shot(name: String, map: String, state: UiState) {
+    private fun shot(name: String, map: String, state: UiState, layers: Boolean = false) {
         assumeTrue("run tools/screenshots/render_map.js first", preview.resolve("map_$map.png").exists())
         paparazzi.snapshot(name) {
-            ViMapsTheme { MapScreen(state, actions, mapContent = { MapImage(map) }, animateSplash = false) }
+            ViMapsTheme { MapScreen(state, actions, mapContent = { MapImage(map) }, animateSplash = false, initialLayers = layers) }
         }
     }
 
@@ -82,6 +82,22 @@ class ScreenshotTest {
             ),
         ),
     )
+    @Test fun layersPicker() = shot("20_layers_picker", "photo_3d", UiState(showSplash = false), layers = true)
+    @Test fun cityPlaceCard() = shot(
+        "21_place_card_city", "city_3d",
+        UiState(showSplash = false, mode = MapMode.CITY_3D, sheet = Sheet.PLACE,
+            selectedPlace = Bengaluru.places.first { it.name == "Cubbon Park" },
+            placeInfo = com.vimaps.app.ui.PlaceInfo("Cubbon Park", "Cubbon Park",
+                "Sri Chamarajendra Park, formerly known as Cubbon Park, is a landmark park in the heart of Bengaluru, spread over about 300 acres.", null)),
+    )
+    @Test fun cityHomeSheet() {
+        val p = { n: String -> Bengaluru.places.first { it.name == n } }
+        shot("22_home_city", "city_3d", UiState(
+            showSplash = false, mode = MapMode.CITY_3D,
+            saved = com.vimaps.app.data.Saved(home = p("Jayanagar 4th Block"), work = p("Manyata Tech Park"),
+                recents = listOf(p("Kempegowda International Airport"), p("Orion Mall"))),
+        ))
+    }
     @Test fun splash() = shot("0_splash", "photo_3d", UiState(showSplash = true))
 
     private fun flyoverPlan(): RoutePlan {
@@ -149,6 +165,7 @@ class ScreenshotTest {
             "10_navigating", "route_photo_3d",
             UiState(
                 showSplash = false, sheet = Sheet.NAVIGATING, plan = plan, selectedPlace = ecity, origin = silk, following = false,
+                clockMillis = 1_796_820_900_000L,
                 nav = com.vimaps.app.ui.NavUi(i, 420.0, plan.route.distance - plan.guidance[i].atDistance + 420, false, false,
                     speedLimit = 60, speedKmh = 64, cameraIn = 650.0,
                     poisAhead = listOf(com.vimaps.app.routing.PoiKind.FUEL to 1800.0, com.vimaps.app.routing.PoiKind.TOILET to 4200.0)),

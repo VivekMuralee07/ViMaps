@@ -139,8 +139,8 @@ internal fun AlertBanner(a: MetroAlert) {
 @Composable
 internal fun EatsPanel(state: UiState, actions: MapActions) {
     val e = state.eats ?: return
-    Glass(Modifier.padding(horizontal = 10.dp).padding(bottom = 10.dp).fillMaxWidth(), brush = VM.SheetBrush, shape = RoundedCornerShape(30.dp)) {
-        Column(Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
+    com.vimaps.app.ui.components.SheetFrame(key = e.centre) {
+        run {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("${e.category.title.uppercase()} NEARBY", color = VM.TextFaint, style = MaterialTheme.typography.labelSmall)
@@ -210,7 +210,8 @@ internal fun EatsPanel(state: UiState, actions: MapActions) {
                 else -> {
                     Text("${shown.size} place${if (shown.size > 1) "s" else ""} · nearest first", color = VM.TextDim, style = MaterialTheme.typography.labelMedium)
                     Spacer(Modifier.height(6.dp))
-                    LazyColumn(Modifier.heightIn(max = 400.dp), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
+                    val full = com.vimaps.app.ui.components.LocalSheetLevel.current == com.vimaps.app.ui.components.SheetLevel.FULL
+                    LazyColumn(Modifier.heightIn(max = if (full) 560.dp else 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
                         items(shown, key = { it.id }) { it -> EateryCard(it, it.id == e.selectedId, e, actions) }
                     }
                 }
@@ -229,7 +230,7 @@ private fun EateryCard(x: Eatery, selected: Boolean, e: EatsUi, actions: MapActi
     val ctx = LocalContext.current
     Column(
         Modifier.fillMaxWidth().clip(shape)
-            .background(Brush.linearGradient(listOf(c.copy(alpha = if (selected) 0.26f else 0.12f), Color(0x08FFFFFF))))
+            .background(Brush.linearGradient(listOf(c.copy(alpha = if (selected) 0.26f else 0.12f), VM.GlassLight)))
             .border(if (selected) 1.5.dp else 1.dp, if (selected) c else c.copy(alpha = 0.30f), shape)
             .clickable { actions.onEaterySelect(x.id) }.padding(12.dp),
     ) {
@@ -250,8 +251,8 @@ private fun EateryCard(x: Eatery, selected: Boolean, e: EatsUi, actions: MapActi
                         null -> Unit
                     }
                     when (x.veg) {
-                        Veg.PURE_VEG -> Pill("PURE VEG", Brush.linearGradient(listOf(Color(0xFF2E9E4F), Color(0xFF2E9E4F))), VM.Text)
-                        Veg.VEG_OPTIONS -> Pill("VEG OPTIONS", Brush.linearGradient(listOf(VM.GlassLight, VM.GlassLight)), Color(0xFF7BE495))
+                        Veg.PURE_VEG -> Pill("PURE VEG", Brush.linearGradient(listOf(Color(0xFF2E9E4F), Color(0xFF2E9E4F))), Color.White)
+                        Veg.VEG_OPTIONS -> Pill("VEG OPTIONS", Brush.linearGradient(listOf(VM.GlassLight, VM.GlassLight)), if (VM.light) Color(0xFF1E8A45) else Color(0xFF7BE495))
                         else -> Unit
                     }
                 }

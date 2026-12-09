@@ -61,6 +61,8 @@ import org.maplibre.android.style.layers.PropertyFactory.lineJoin
 import org.maplibre.android.style.layers.PropertyFactory.lineOpacity
 import org.maplibre.android.style.layers.PropertyFactory.lineWidth
 import org.maplibre.android.style.layers.PropertyFactory.textAnchor
+import org.maplibre.android.style.layers.PropertyFactory.textIgnorePlacement
+import org.maplibre.android.style.layers.PropertyFactory.textAllowOverlap
 import org.maplibre.android.style.layers.PropertyFactory.textColor
 import org.maplibre.android.style.layers.PropertyFactory.textField
 import org.maplibre.android.style.layers.PropertyFactory.textFont
@@ -159,7 +161,10 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         style.addImage(IMG_CAMERA, emojiBadge("📷", "#FFE1E1"))
         com.vimaps.app.data.EatKind.entries.forEach { style.addImage("vm-eat-${it.name}", emojiBadge(it.emoji, "#FFF4E8")) }
         style.addSource(GeoJsonSource(SRC_EXTRAS))
-        style.addSource(GeoJsonSource(SRC_EATS))
+        // Nearby results cluster into a count bubble when zoomed out; the selected one never does.
+        style.addSource(GeoJsonSource(SRC_EATS, org.maplibre.android.style.sources.GeoJsonOptions()
+            .withCluster(true).withClusterRadius(44).withClusterMaxZoom(16)))
+        style.addSource(GeoJsonSource(SRC_EATS_SEL))
         style.addSource(GeoJsonSource(SRC_LANDMARKS_3D))
         style.addSource(GeoJsonSource(SRC_ALTS))
         style.addSource(GeoJsonSource(SRC_TRIP))
@@ -303,13 +308,23 @@ class MapController(private val context: Context, val map: MapLibreMap) {
             iconImage(get("icon")), iconAllowOverlap(true), iconIgnorePlacement(true),
             iconSize(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(11, 0.55f), Expression.stop(16, 0.9f))),
         ).also { it.minZoom = 11.5f })
-        // Food places around a destination, with names; the selected one larger.
-        style.addLayer(SymbolLayer(L_EATS, SRC_EATS).withProperties(
+        // Nearby places around a destination, with names; groups of close ones as a count bubble.
+        val hasCount = Expression.has("point_count")
+        style.addLayer(CircleLayer(L_EATS_CLUSTER, SRC_EATS).withProperties(
+            circleColor("#0FB49A"), circleOpacity(0.92f), circleStrokeColor("#FFFFFF"), circleStrokeWidth(2.5f),
+            circleRadius(Expression.step(get("point_count"), literal(15f), Expression.stop(10, 19f), Expression.stop(30, 23f))),
+        ).withFilter(hasCount))
+        style.addLayer(SymbolLayer(L_EATS_COUNT, SRC_EATS).withProperties(
+            textField(Expression.toString(get("point_count"))), textSize(13f), textFont(arrayOf("Noto Sans Bold")),
+            textColor("#FFFFFF"), textAllowOverlap(true), textIgnorePlacement(true),
+        ).withFilter(hasCount))
+        val eatLabels = arrayOf(
             iconImage(get("icon")), iconAllowOverlap(true),
-            iconSize(Expression.switchCase(get("sel"), literal(1.25f), literal(0.85f))),
             textField(get("name")), textSize(11f), textOffset(arrayOf(0f, 1.6f)), textFont(arrayOf("Noto Sans Regular")), textAnchor(Property.TEXT_ANCHOR_TOP),
             textColor("#FFFFFF"), textHaloColor("#B0101828"), textHaloWidth(1.4f), textOptional(true), textMaxWidth(8f),
-        ))
+        )
+        style.addLayer(SymbolLayer(L_EATS, SRC_EATS).withProperties(*eatLabels, iconSize(0.85f)).withFilter(Expression.not(hasCount)))
+        style.addLayer(SymbolLayer(L_EATS_SEL, SRC_EATS_SEL).withProperties(*eatLabels, iconSize(1.25f), textAllowOverlap(true)))
 
         // Landmarks: their real OpenStreetMap outlines in warm sandstone, drawn slightly larger
         // than the plain grey building so they cover it, and Vidhana Soudha's dome on top.
@@ -542,13 +557,25 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         currentEats = eats to selected
         val style = map.style ?: return
         if (!styleReady) return
-        val feats = eats.map { e ->
-            Feature.fromGeometry(Point.fromLngLat(e.location.lon, e.location.lat)).also {
-                it.addStringProperty("icon", "vm-eat-${e.kind.name}"); it.addStringProperty("name", e.name)
-                it.addBooleanProperty("sel", e.id == selected)
-            }
+        fun feature(e: com.vimaps.app.data.Eatery) = Feature.fromGeometry(Point.fromLngLat(e.location.lon, e.location.lat)).also {
+            it.addStringProperty("icon", "vm-eat-${e.kind.name}"); it.addStringProperty("name", e.name)
         }
-        style.getSourceAs<GeoJsonSource>(SRC_EATS)?.setGeoJson(FeatureCollection.fromFeatures(feats))
+        val (sel, rest) = eats.partition { it.id == selected }
+        style.getSourceAs<GeoJsonSource>(SRC_EATS)?.setGeoJson(FeatureCollection.fromFeatures(rest.map(::feature)))
+        style.getSourceAs<GeoJsonSource>(SRC_EATS_SEL)?.setGeoJson(FeatureCollection.fromFeatures(sel.map(::feature)))
+    }
+
+    /** If a tap hit a group of nearby places, zoom in on it and return true. */
+    fun zoomIntoCluster(screen: android.graphics.PointF): Boolean {
+        val r = 20f * context.resources.displayMetrics.density
+        val box = android.graphics.RectF(screen.x - r, screen.y - r, screen.x + r, screen.y + r)
+        val f = runCatching { map.queryRenderedFeatures(box, L_EATS_CLUSTER) }.getOrNull()?.firstOrNull() ?: return false
+        val pt = f.geometry() as? Point ?: return false
+        val zoom = runCatching {
+            map.style?.getSourceAs<GeoJsonSource>(SRC_EATS)?.getClusterExpansionZoom(f)?.toDouble()
+        }.getOrNull() ?: (map.cameraPosition.zoom + 2)
+        map.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(pt.latitude(), pt.longitude()), zoom.coerceAtMost(18.0) + 0.3), 450)
+        return true
     }
 
     private fun isNightStyle(style: Style) = runCatching { style.json.contains("ViMaps Night") }.getOrDefault(false)
@@ -980,6 +1007,10 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         private const val SRC_EXTRAS = "vm-extras"
         private const val SRC_EATS = "vm-eats"
         private const val L_EATS = "vm-eats"
+        private const val SRC_EATS_SEL = "vm-eats-sel"
+        private const val L_EATS_SEL = "vm-eats-sel"
+        private const val L_EATS_CLUSTER = "vm-eats-cluster"
+        private const val L_EATS_COUNT = "vm-eats-count"
         private const val SRC_LANDMARKS_3D = "vm-landmarks-3d"
         private const val L_EXTRAS = "vm-extras"
         private const val L_LANDMARK_BUILDINGS = "vm-landmark-buildings"
