@@ -90,6 +90,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
 
     /** Set by the map host: instant offline search over places in the loaded map tiles. */
     var tileSearch: ((String) -> List<Place>)? = null
+    /** Set by the map host: an instant "Near <road>, <area>" for a point, from the loaded tiles. */
+    var describeSpot: ((LatLon) -> String?)? = null
     private var instant: List<Place> = emptyList()
     private var tapJob: Job? = null
     private val updater = Updater(app)
@@ -118,7 +120,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     private var timetable: com.vimaps.app.data.MetroTimetable? = null
     private val alertsClient = com.vimaps.app.data.MetroAlertsClient()
     private var alertsAt = 0L
-    private val eatsClient = com.vimaps.app.data.EatsClient(tiles = com.vimaps.app.data.TilePois.withDiskCache(getApplication<Application>().cacheDir))
+    private val poiTiles = com.vimaps.app.data.TilePois.withDiskCache(getApplication<Application>().cacheDir)
+    private val eatsClient = com.vimaps.app.data.EatsClient(tiles = poiTiles)
     /** Radius the current Nearby list was fetched for (the larger one may be fetched on demand). */
     private var nearbyFetched = 0
     private val wiki = com.vimaps.app.data.WikiClient()
@@ -209,6 +212,17 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         //    if it's down or finds nothing, go straight to Nominatim (no extra waiting).
         searchJob = viewModelScope.launch {
             delay(250)
+            // Names in the map tiles around you (or the map), about 3 km: quick, and works
+            // offline from tiles already saved on the phone. Then the search service for the rest.
+            val around = _state.value.myLocation?.takeIf { Bengaluru.contains(it) } ?: mapCenter?.invoke() ?: Bengaluru.home.center
+            val tileHits = withContext(Dispatchers.IO) {
+                runCatching { poiTiles.search(query, around, offlineOnly = false, limit = 4) }.getOrNull()
+                    ?: runCatching { poiTiles.search(query, around, offlineOnly = true, limit = 4) }.getOrDefault(emptyList())
+            }
+            if (tileHits.isNotEmpty()) {
+                instant = merge(instant, tileHits)
+                publishResults(q, emptyList(), unreachable = false, final = false)
+            }
             val photon = withContext(Dispatchers.IO) { runCatching { geocoder.photon(query) } }
             val found = photon.getOrDefault(emptyList())
             if (found.isNotEmpty()) {
@@ -242,7 +256,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         }
     }
 
-    private fun publishResults(q: String, remote: List<Place>, unreachable: Boolean) {
+    /** [final] false: more results may still come (the spinner stays on if nothing is shown yet). */
+    private fun publishResults(q: String, remote: List<Place>, unreachable: Boolean, final: Boolean = true) {
         _state.update { s ->
             if (s.query != q) return@update s
             val merged = merge(instant, remote)
@@ -250,6 +265,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
                 suggestions = merged,
                 searchStatus = when {
                     merged.isNotEmpty() -> SearchStatus.IDLE
+                    !final -> SearchStatus.SEARCHING
                     unreachable -> SearchStatus.UNREACHABLE
                     else -> SearchStatus.NO_RESULTS
                 },
@@ -542,7 +558,14 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         val s = _state.value
         if (s.sheet == Sheet.ROUTE || s.sheet == Sheet.NAVIGATING || s.flyThroughAt != null) return
         if (s.searchActive) { onSearchActive(false); return }
-        val first = feature ?: Place("Selected location", "Looking up address…", p, Place.Category.CUSTOM)
+        // Show something useful at once from the map itself; the full address replaces it later.
+        val near = runCatching { describeSpot?.invoke(feature?.location ?: p) }.getOrNull()
+        val first = feature?.let { f -> if (near != null && f.area.isBlank()) f.copy(area = near) else f }
+            ?: Place(
+                name = near?.substringBefore(", ") ?: "Selected location", // "Near 80 Feet Road"
+                area = near?.substringAfter(", ", "")?.ifBlank { null } ?: "Looking up address…", // "Koramangala"
+                location = p, category = Place.Category.CUSTOM,
+            )
         selectPlace(first, fly = false)
         tapJob?.cancel()
         tapJob = viewModelScope.launch {
@@ -551,8 +574,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
                 if (st.selectedPlace != first) return@update st
                 val better = when {
                     feature == null && found != null -> found
+                    feature == null && near != null -> first.copy(area = listOfNotNull(near.substringAfter(", ", "").ifBlank { null }, String.format(java.util.Locale.US, "%.5f, %.5f", p.lat, p.lon)).joinToString(" · "))
                     feature == null -> first.copy(name = "Dropped pin", area = String.format(java.util.Locale.US, "%.5f, %.5f", p.lat, p.lon))
-                    found != null -> feature.copy(area = listOf(feature.area, found.area).filter { it.isNotBlank() }.joinToString(" · "))
+                    found != null -> feature.copy(area = listOf(feature.area.takeIf { it != near }.orEmpty(), found.area).filter { it.isNotBlank() }.joinToString(" · "))
                     else -> feature
                 }
                 st.copy(selectedPlace = better, query = better.name)
@@ -612,10 +636,14 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         }
     }
 
-    private fun buildPlan(originPlace: Place, dest: Place, route: com.vimaps.app.routing.Route, found: List<com.vimaps.app.routing.Flyover>): RoutePlan {
+    /** [traffic]: null to add the typical traffic for now; else the route already has it (this info). */
+    private fun buildPlan(originPlace: Place, dest: Place, raw: com.vimaps.app.routing.Route, found: List<com.vimaps.app.routing.Flyover>,
+        already: Pair<com.vimaps.app.routing.Route, com.vimaps.app.routing.TrafficInfo?>? = null): RoutePlan {
+        val (route, traffic) = already ?: com.vimaps.app.routing.Traffic.apply(raw)
         val flyovers = FlyoverDetector.fromStepNames(route, found)
         val guidance = narrator.narrate(route, flyovers, originPlace.name, dest.name)
-        return RoutePlan(originPlace.location, originPlace.name, dest.location, dest.name, route, flyovers, guidance, narrator.summary(route, flyovers))
+        return RoutePlan(originPlace.location, originPlace.name, dest.location, dest.name, route, flyovers, guidance, narrator.summary(route, flyovers),
+            traffic = traffic)
     }
 
     private var flyoverJob: Job? = null
@@ -632,7 +660,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
                 plans.map { p ->
                     async {
                         val f = runCatching { detector.detectWithOverpass(p.route, timeoutSec = 15, rounds = 1) }.getOrNull()
-                        if (f == null) p else buildPlan(originPlace, dest, p.route, f)
+                        if (f == null) p else buildPlan(originPlace, dest, p.route, f, already = p.route to p.traffic)
                     }
                 }.awaitAll()
             }
@@ -841,11 +869,12 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
                         val foot = runCatching { footOsrm.route(here, dest) }.getOrNull()
                         WalkPlanner.plan(foot ?: osrm.route(here, dest), here, "Your location", dest, destName, narrator, estimated = foot == null)
                     } else {
-                        val route = runCatching { osrm.route(here, dest, lastHeading) }.getOrElse { osrm.route(here, dest) }
+                        val (route, traffic) = com.vimaps.app.routing.Traffic.apply(
+                            runCatching { osrm.route(here, dest, lastHeading) }.getOrElse { osrm.route(here, dest) })
                         val t = withContext(Dispatchers.Main) { bridgesFromTiles?.invoke().orEmpty() }
                         val fly = FlyoverDetector.fromStepNames(route, detector.detectFromTiles(route, t))
                         RoutePlan(here, "Your location", dest, destName, route, fly, narrator.narrate(route, fly, "your location", destName),
-                            narrator.summary(route, fly))
+                            narrator.summary(route, fly), traffic = traffic)
                     }
                 }
                 if (navigator == null) return@launch // navigation was stopped meanwhile

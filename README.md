@@ -7,9 +7,9 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 |---|---|---|---|---|---|---|---|---|
 | ![](docs/screenshots/0_splash.png) | ![](docs/screenshots/1_opening_photo_3d.png) | ![](docs/screenshots/2_opening_city_3d.png) | ![](docs/screenshots/3_opening_night_3d.png) | ![](docs/screenshots/20_layers_picker.png) | ![](docs/screenshots/24_nearest_metro_open.png) | ![](docs/screenshots/4_route_flyover.png) | ![](docs/screenshots/5_tapped_place.png) | ![](docs/screenshots/21_place_card_city.png) |
 
-| Route options | Walking route | Metro directions | Stops in between | 3D flyovers (Silk Board) | Next trains at a station | Food nearby | Petrol & more nearby | Metro navigation | Full-screen 3D preview | Saved places | Driving: lanes, speed, camera | Arrived | Settings & offline map | Trip history |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| ![](docs/screenshots/8_route_options.png) | ![](docs/screenshots/23_walk_route.png) | ![](docs/screenshots/13_metro_directions.png) | ![](docs/screenshots/25_metro_stops.png) | ![](docs/screenshots/flyovers_3d.png) | ![](docs/screenshots/17_station_next_trains.png) | ![](docs/screenshots/18_food_nearby.png) | ![](docs/screenshots/19_nearby_petrol.png) | ![](docs/screenshots/15_metro_navigating.png) | ![](docs/screenshots/14_3d_preview_full_screen.png) | ![](docs/screenshots/9_saved_places.png) | ![](docs/screenshots/10_navigating.png) | ![](docs/screenshots/11_arrived.png) | ![](docs/screenshots/12_settings_offline.png) | ![](docs/screenshots/16_trip_history.png) |
+| Route options | Walking route | Metro directions | Stops in between | Auto for the last mile | 3D flyovers (Silk Board) | Next trains at a station | Food nearby | Petrol & more nearby | Metro navigation | Full-screen 3D preview | Saved places | Driving: lanes, speed, camera | Arrived | Settings & offline map | Trip history |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| ![](docs/screenshots/8_route_options.png) | ![](docs/screenshots/23_walk_route.png) | ![](docs/screenshots/13_metro_directions.png) | ![](docs/screenshots/25_metro_stops.png) | ![](docs/screenshots/26_metro_auto.png) | ![](docs/screenshots/flyovers_3d.png) | ![](docs/screenshots/17_station_next_trains.png) | ![](docs/screenshots/18_food_nearby.png) | ![](docs/screenshots/19_nearby_petrol.png) | ![](docs/screenshots/15_metro_navigating.png) | ![](docs/screenshots/14_3d_preview_full_screen.png) | ![](docs/screenshots/9_saved_places.png) | ![](docs/screenshots/10_navigating.png) | ![](docs/screenshots/11_arrived.png) | ![](docs/screenshots/12_settings_offline.png) | ![](docs/screenshots/16_trip_history.png) |
 
 ## Features
 
@@ -57,6 +57,18 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 - If no station is within about 1.5 km, it suggests an auto or cab for that part instead. For short trips it says walking is quicker.
 - Each step can be tapped to show it on the map. Rides are drawn in the line's colour, walks as dotted lines.
 - Since 1.0.8, metro rides use BMRCL's published timetable (see below). Walks and buses are estimates. The station order comes from OpenStreetMap, downloaded once and cached.
+
+**New in 1.0.20**
+- **Faster search.** While you type, places whose names match within about 3 km of you (shops, restaurants, offices) appear in a fraction of a second. They come from the map data, before the online search service answers. The search service then adds addresses and places farther away.
+- **Instant details when you tap the map.** A tapped spot shows "Near *road*, *area*" straight away, worked out from the map. The full street address replaces it once the address service answers.
+- **Works offline from saved map data.** Nearby searches and the name search in the search bar fall back to map areas the phone has already saved when there's no internet (in a metro station or a basement, say). Areas you haven't viewed yet need a connection the first time.
+- **Traffic-aware drive times.** Drive times now include the typical traffic for the time of day: weekday evenings are slowest, Sundays lightest. Known jam spots (Silk Board, Hebbal, KR Puram, Marathahalli, Bellandur, Electronic City, Majestic and others) are slowed down more. The route sheet says what was added and where, for example "Includes typical 6 pm traffic (+12 min) · slowest near Silk Board". This is an estimate from typical patterns, not live traffic: there's no free live-traffic feed.
+- **Auto for the last mile of a metro trip.** When the walk to or from a station is over 1.2 km, or the trip already needs an auto to reach the metro, the leg shows an auto fare estimate and Uber and Rapido buttons with the drop point filled in. The fare is from the Bengaluru meter (₹36 for the first 2 km, then ₹18 a km), up to about 30% more for what apps and drivers usually charge.
+- **Better battery life.**
+  - While navigating, GPS slows from a fix every second to one every 4 seconds after you've been stopped for 20 seconds, and speeds back up when you move.
+  - Browsing the map uses a fix every 3 seconds.
+  - The map draws at up to 30 frames per second while navigating, and 24 in battery-saver mode.
+  - The slow rotation on the home screen stops after a quarter turn, about a minute, instead of running forever. It doesn't run at all in battery saver.
 
 **New in 1.0.19**
 - **Opens on your location.** The opening flight now ends at your location instead of Vidhana Soudha. If GPS needs a moment, the map flies there as soon as the first fix arrives, unless you've already moved the map. Coming back to the app from the background also recentres on you when no place or route is open. The Locate button works outside Bengaluru too.
