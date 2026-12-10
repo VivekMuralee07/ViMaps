@@ -47,7 +47,7 @@ class WalkRideTest {
         // 300 m before a turn: a driver hears "In 300 metres…", a walker hears nothing yet.
         val driving = walk.copy(walking = false)
         val p = walk.route.geometry[before]
-        assertNotNull(Navigator(driving).update(p).speak)
+        assertNotNull(Navigator(driving).update(p, speedKmh = 50.0).speak) // 50 km/h: ~25 s ahead is ~350 m
         val walker = Navigator(walk)
         assertNull(walker.update(p).speak)
         val near = walk.route.geometry.indices.first { walk.route.cumulative[it] > g.atDistance - 100 }

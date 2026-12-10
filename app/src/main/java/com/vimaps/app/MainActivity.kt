@@ -193,6 +193,15 @@ private fun MapHost(vm: MapViewModel, state: com.vimaps.app.ui.UiState) {
         mapView.setMaximumFps(when { saver -> 24; navigatingNow -> 30; else -> 60 })
     }
 
+    // No GPS for a few seconds while navigating (under a flyover): keep the arrow moving.
+    LaunchedEffect(navigatingNow, controller) {
+        val c = controller ?: return@LaunchedEffect
+        while (navigatingNow) {
+            kotlinx.coroutines.delay(1_000)
+            vm.deadReckon()?.let { c.updateUserLocation(it, following, it.speed * 3.6) }
+        }
+    }
+
     // GPS answered after the intro started (or you came back to the app): fly to your location.
     val haveFix = state.myLocation != null
     LaunchedEffect(controller, introPlayed, haveFix, centredOnMe) {
@@ -220,6 +229,7 @@ private fun MapHost(vm: MapViewModel, state: com.vimaps.app.ui.UiState) {
                 MapCommand.StartFlyThrough -> c.playFlyThrough(vm::onFlyThroughProgress, vm::onFlyThroughEnded)
                 MapCommand.StopFlyThrough -> c.stopFlyThrough()
                 is MapCommand.Pitch -> c.setPitch(cmd.pitch)
+                is MapCommand.Overview -> c.overview(cmd.plan, cmd.travelled)
                 is MapCommand.Follow -> { following = cmd.on; c.walking = cmd.walking; if (cmd.on) c.followNow() else c.stopFollowing() }
             }
         }

@@ -13,10 +13,13 @@ data class TrafficInfo(
     val hourLabel: String,
     /** The worst known jam spot on the route, if any (e.g. "Silk Board"). */
     val worstSpot: String?,
+    /** Correction learnt from your own drives at this hour (1 = none yet). */
+    val personal: Double = 1.0,
 ) {
     val label: String get() = buildString {
         append("Includes typical $hourLabel traffic (+${Geo.formatDuration(extraSec)})")
         worstSpot?.let { append(" · slowest near $it") }
+        if (personal != 1.0) append(" · tuned to your drives")
     }
 }
 
@@ -64,9 +67,9 @@ object Traffic {
     fun now(): LocalDateTime = LocalDateTime.now(ZoneId.of("Asia/Kolkata"))
 
     /** [route] with traffic-scaled step and total times, and what was added (null if under 2 minutes). */
-    fun apply(route: Route, t: LocalDateTime = now()): Pair<Route, TrafficInfo?> {
+    fun apply(route: Route, t: LocalDateTime = now(), personal: Double = 1.0): Pair<Route, TrafficInfo?> {
         val hour = hourFactor(t)
-        if (route.steps.isEmpty() || route.geometry.size < 2 || hour <= 1.001) return route to null
+        if (route.steps.isEmpty() || route.geometry.size < 2 || (hour <= 1.001 && personal == 1.0)) return route to null
         val cum = route.cumulative
         val spotMeters = HashMap<String, Double>()
         val steps = route.steps.map { s ->
@@ -80,15 +83,15 @@ object Traffic {
                 n++; d += 50
             }
             val share = if (n == 0) 0.0 else inside.toDouble() / n
-            s.copy(duration = s.duration * hour * (1 + share * (spotFactor(hour) - 1)))
+            s.copy(duration = s.duration * hour * (1 + share * (spotFactor(hour) - 1)) * personal)
         }
         val total = steps.sumOf { it.duration }
         val before = route.steps.sumOf { it.duration }.coerceAtLeast(1.0)
         val newDuration = route.duration * total / before
         val extra = newDuration - route.duration
-        if (extra < 120) return route to null
+        if (extra < 120 && personal == 1.0) return route to null
         val label = when (val h = t.hour % 12) { 0 -> if (t.hour < 12) "midnight" else "noon"; else -> "$h ${if (t.hour < 12) "am" else "pm"}" }
         val worst = spotMeters.maxByOrNull { it.value }?.key?.takeIf { hour >= 1.3 }
-        return route.copy(steps = steps, duration = newDuration) to TrafficInfo(extra, label, worst)
+        return route.copy(steps = steps, duration = newDuration) to TrafficInfo(extra, label, worst, personal)
     }
 }

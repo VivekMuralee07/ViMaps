@@ -908,6 +908,18 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         }
     }
 
+    /** Navigation overview: the part of the route still ahead, between the banner and the bottom bar. */
+    fun overview(plan: RoutePlan, travelled: Double) {
+        val cum = plan.route.cumulative
+        val rest = Geo.slice(plan.route.geometry, cum, travelled, cum.last())
+        if (rest.size < 2) return
+        val b = LatLngBounds.Builder()
+        rest.forEach { b.include(LatLng(it.lat, it.lon)) }
+        val px = context.resources.displayMetrics.density
+        val pos = map.getCameraForLatLngBounds(b.build(), intArrayOf((40 * px).toInt(), (230 * px).toInt(), (40 * px).toInt(), (150 * px).toInt())) ?: return
+        map.animateCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(pos).tilt(0.0).bearing(0.0).build()), 1200)
+    }
+
     fun fitRoute(plan: RoutePlan, alternatives: List<RoutePlan> = emptyList(), bottomPaddingPx: Int = 900) {
         val b = LatLngBounds.Builder()
         (listOf(plan) + alternatives).forEach { p -> p.route.geometry.forEach { b.include(LatLng(it.lat, it.lon)) } }

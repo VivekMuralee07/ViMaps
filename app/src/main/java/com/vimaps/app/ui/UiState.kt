@@ -48,6 +48,10 @@ data class NavUi(
     val cameraIn: Double? = null,
     /** Next petrol pump / EV charger / toilet ahead, metres. */
     val poisAhead: List<Pair<com.vimaps.app.routing.PoiKind, Double>> = emptyList(),
+    /** Seconds left, learning from how you're actually moving (null: use the plan's time). */
+    val remainingSec: Double? = null,
+    /** Pace against the plan: above 1 = slower than expected (traffic). */
+    val pace: Double = 1.0,
 )
 
 /** Progress while following a metro/bus trip. */
@@ -191,6 +195,8 @@ data class UiState(
 
 /** Everything the UI can ask for. */
 interface MapActions {
+    /** While navigating: show the rest of the route (Re-centre to follow again). */
+    fun onRouteOverview() {}
     fun onSplashFinished() {}
     fun onQueryChange(q: String) {}
     fun onSearchActive(active: Boolean) {}

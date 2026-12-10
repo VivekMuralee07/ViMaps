@@ -71,6 +71,7 @@ sealed interface MapCommand {
     data object StopFlyThrough : MapCommand
     data class Pitch(val pitch: Double) : MapCommand
     data class Follow(val on: Boolean, val walking: Boolean = false) : MapCommand
+    data class Overview(val plan: RoutePlan, val travelled: Double) : MapCommand
 }
 
 class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
@@ -617,8 +618,14 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
                     // the route doesn't start with a U-turn or on the road beside yours.
                     val heading = fixHeading.takeIf { originPlace.name == "Your location" && (fixSpeedKmh ?: 0.0) > 8 }
                     val routes = withContext(Dispatchers.IO) {
-                        heading?.let { h -> runCatching { osrm.routes(originPlace.location, dest.location, heading = h) }.getOrNull() }
-                            ?: osrm.routes(originPlace.location, dest.location)
+                        fun ask(left: Boolean) = heading?.let { h -> runCatching { osrm.routes(originPlace.location, dest.location, heading = h, arriveLeft = left) }.getOrNull() }
+                            ?: osrm.routes(originPlace.location, dest.location, arriveLeft = left)
+                        // Arrive with the destination on your left (no U-turn or crossing at the end),
+                        // unless that costs more than 3 minutes, e.g. a divided highway.
+                        val kerb = async { runCatching { ask(true) }.getOrNull() }
+                        val plain = async { ask(false) }
+                        val k = kerb.await(); val pl = plain.await()
+                        if (k != null && k.isNotEmpty() && k.first().duration <= pl.first().duration + 180) k else pl
                     }
                     val stitched = FlyoverDetector.stitch(tiles)
                     routes.map { route -> buildPlan(originPlace, dest, route, FlyoverDetector.classify(route, stitched, "map tiles")) }
@@ -645,7 +652,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     /** [traffic]: null to add the typical traffic for now; else the route already has it (this info). */
     private fun buildPlan(originPlace: Place, dest: Place, raw: com.vimaps.app.routing.Route, found: List<com.vimaps.app.routing.Flyover>,
         already: Pair<com.vimaps.app.routing.Route, com.vimaps.app.routing.TrafficInfo?>? = null): RoutePlan {
-        val (route, traffic) = already ?: com.vimaps.app.routing.Traffic.apply(raw)
+        val (route, traffic) = already ?: withTraffic(raw)
         val flyovers = FlyoverDetector.fromStepNames(route, found)
         val guidance = narrator.narrate(route, flyovers, originPlace.name, dest.name)
         return RoutePlan(originPlace.location, originPlace.name, dest.location, dest.name, route, flyovers, guidance, narrator.summary(route, flyovers),
@@ -755,6 +762,15 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         if (!resumed) { driveStart = System.currentTimeMillis(); driveMeters = 0.0; driveMax = 0; driveLast = null; cameraWarned = -1.0 }
         navigator = Navigator(plan)
         lastProgress = null
+        eta = com.vimaps.app.routing.EtaEstimator(plan.route)
+        if (!resumed && !plan.walking) {
+            driveEstimate = plan.route.duration / (plan.traffic?.personal ?: 1.0) to com.vimaps.app.routing.Traffic.now().hour
+            // After dark, drive with the Night map (easier on the eyes); back to your map after.
+            if (SunTimes.isNight(System.currentTimeMillis(), Bengaluru.home.center.lat, Bengaluru.home.center.lon) && _state.value.mode != MapMode.NIGHT_3D) {
+                modeBeforeNav = _state.value.mode
+                _state.update { it.copy(mode = MapMode.NIGHT_3D) }
+            }
+        }
         roadMatcher.clear(); roadCheck.reset(); matchJob?.cancel()
         val walking = plan.walking
         offRouteDetector = com.vimaps.app.routing.OffRouteDetector(walking)
@@ -780,6 +796,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         }
         if (navigator != null) recordDrive(arrived = false)
         navigator = null
+        driveEstimate = null
+        restoreModeAfterNav()
         NavigationService.stop(getApplication())
         send(MapCommand.Follow(false))
         _state.update { it.copy(sheet = Sheet.ROUTE, nav = null, following = true) }
@@ -822,8 +840,10 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         driveLast?.let { last -> Geo.distance(last, p).takeIf { it < 500 }?.let { driveMeters += it } }
         driveLast = p
         speedKmh?.let { driveMax = maxOf(driveMax, it.toInt()) }
-        val pr = nav.update(p)
+        val pr = nav.update(p, speedKmh)
         lastProgress = pr
+        val left = eta?.update(pr.travelled, now)
+        if (pr.turnNow) buzz()
         if (!plan.walking) checkRoad(nav, p, speedKmh, accuracy, heading, now)
         val offRoute = !rerouting && offRouteDetector.update(pr.offRouteBy, accuracy, heading, pr.routeBearing, speedKmh, now) &&
             now - lastRerouteAt > 12_000
@@ -838,6 +858,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
                 speedKmh = speedKmh?.toInt(),
                 cameraIn = cam,
                 poisAhead = com.vimaps.app.routing.PoiKind.entries.mapNotNull { k -> extras?.next(k, pr.travelled)?.let { k to it.along - pr.travelled } },
+                remainingSec = left, pace = eta?.pace ?: 1.0,
             ))
         }
         // Speed camera warning, once per camera.
@@ -875,6 +896,60 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     private var fixHeading: Double? = null
     private var fixSpeedKmh: Double? = null
     private var recentreJob: Job? = null
+    private var eta: com.vimaps.app.routing.EtaEstimator? = null
+    private val calibration = com.vimaps.app.routing.TrafficCalibration(java.io.File(getApplication<Application>().filesDir, "traffic-calibration.json"))
+    /** The plain typical-traffic estimate for the drive (before your own calibration), and its hour. */
+    private var driveEstimate: Pair<Double, Int>? = null
+    /** Map mode to go back to after a drive that switched to Night colours at dusk. */
+    private var modeBeforeNav: MapMode? = null
+
+    private fun withTraffic(r: com.vimaps.app.routing.Route): Pair<com.vimaps.app.routing.Route, com.vimaps.app.routing.TrafficInfo?> {
+        val t = com.vimaps.app.routing.Traffic.now()
+        return com.vimaps.app.routing.Traffic.apply(r, t, calibration.factor(t.hour))
+    }
+
+    /**
+     * While navigating with no GPS for a few seconds (under a flyover, in an underpass), keep the
+     * arrow moving along the route at your last speed for up to 12 s instead of freezing it.
+     */
+    fun deadReckon(): android.location.Location? {
+        val nav = navigator ?: return null
+        val pr = lastProgress ?: return null
+        val plan = _state.value.plan ?: return null
+        val gap = System.currentTimeMillis() - lastFixAt
+        val v = (fixSpeedKmh ?: 0.0) / 3.6
+        if (gap < 2_500 || gap > 12_000 || v < 3 || rerouting || nav !== navigator) return null
+        val ahead = (pr.travelled + v * gap / 1000.0).coerceAtMost(plan.route.distance)
+        val g = plan.route.geometry
+        val cum = plan.route.cumulative
+        val at = Geo.along(g, cum, ahead)
+        val next = Geo.along(g, cum, (ahead + 5).coerceAtMost(plan.route.distance))
+        return android.location.Location("dead-reckoning").apply {
+            latitude = at.lat; longitude = at.lon
+            if (at != next) bearing = Geo.bearing(at, next).toFloat()
+            speed = v.toFloat(); accuracy = 30f; time = System.currentTimeMillis()
+        }
+    }
+
+    private fun buzz() {
+        val ctx = getApplication<Application>()
+        runCatching {
+            val vib = if (android.os.Build.VERSION.SDK_INT >= 31)
+                (ctx.getSystemService(android.os.VibratorManager::class.java)).defaultVibrator
+            else @Suppress("DEPRECATION") ctx.getSystemService(android.os.Vibrator::class.java)
+            vib?.vibrate(android.os.VibrationEffect.createWaveform(longArrayOf(0, 60, 90, 60), -1))
+        }
+    }
+
+    /** Route overview while navigating: the rest of the route on screen; Re-centre to follow again. */
+    override fun onRouteOverview() {
+        val plan = _state.value.plan ?: return
+        if (_state.value.sheet != Sheet.NAVIGATING) return
+        recentreJob?.cancel()
+        _state.update { it.copy(following = false) }
+        send(MapCommand.Follow(false))
+        send(MapCommand.Overview(plan, lastProgress?.travelled ?: 0.0))
+    }
 
     /**
      * Where to draw your arrow: on the route line while you're on it (GPS wobbles by 5–20 m,
@@ -937,8 +1012,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
                         val foot = runCatching { footOsrm.route(here, dest) }.getOrNull()
                         WalkPlanner.plan(foot ?: osrm.route(here, dest), here, "Your location", dest, destName, narrator, estimated = foot == null)
                     } else {
-                        val (route, traffic) = com.vimaps.app.routing.Traffic.apply(
-                            runCatching { osrm.route(here, dest, lastHeading) }.getOrElse { osrm.route(here, dest) })
+                        val (route, traffic) = withTraffic(
+                            runCatching { osrm.routes(here, dest, alternatives = false, heading = lastHeading, arriveLeft = true).first() }
+                                .getOrElse { osrm.route(here, dest) })
                         val t = withContext(Dispatchers.Main) { bridgesFromTiles?.invoke().orEmpty() }
                         val fly = FlyoverDetector.fromStepNames(route, detector.detectFromTiles(route, t))
                         RoutePlan(here, "Your location", dest, destName, route, fly, narrator.narrate(route, fly, "your location", destName),
@@ -947,6 +1023,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
                 }
                 if (navigator == null) return@launch // navigation was stopped meanwhile
                 navigator = Navigator(plan)
+                eta = com.vimaps.app.routing.EtaEstimator(plan.route, eta?.pace ?: 1.0)
                 offRouteDetector.reset()
                 _state.update { it.copy(plan = plan, plans = listOf(plan), planIndex = 0, origin = null, rerouting = false,
                     nav = it.nav?.copy(offRoute = false, remaining = plan.route.distance)) }
@@ -962,8 +1039,23 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         }
     }
 
+    /** After a drive: back to the map style you had, if navigation switched to Night at dusk. */
+    private fun restoreModeAfterNav() {
+        modeBeforeNav?.let { m -> _state.update { it.copy(mode = m) } }
+        modeBeforeNav = null
+    }
+
     private fun arrive(plan: RoutePlan) {
         recordDrive(arrived = true)
+        // Learn from this drive: actual time against the typical-traffic estimate for the
+        // distance really driven (detours included).
+        driveEstimate?.let { (est, hour) ->
+            val actual = (System.currentTimeMillis() - driveStart) / 1000.0
+            val scale = (driveMeters / plan.route.distance.coerceAtLeast(1.0)).coerceIn(0.7, 1.5)
+            if (!plan.walking && plan.route.distance > 2_000) calibration.record(hour, est * scale, actual)
+        }
+        driveEstimate = null
+        restoreModeAfterNav()
         navigator = null
         NavigationService.stop(getApplication())
         send(MapCommand.Follow(false))
