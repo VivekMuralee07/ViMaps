@@ -192,6 +192,21 @@ class ScreenshotTest {
         )
     }
 
+    /** Following, in a jam: the arrival time has learnt the slow pace; Overview button. */
+    @Test fun navigatingInTraffic() {
+        val plan = flyoverPlan()
+        val i = plan.guidance.indexOfFirst { it.kind == GuidanceKind.FLYOVER_UP }
+        shot(
+            "27_navigating_traffic", "route_photo_3d",
+            UiState(
+                showSplash = false, sheet = Sheet.NAVIGATING, plan = plan, selectedPlace = ecity, origin = silk, following = true,
+                clockMillis = 1_796_820_900_000L,
+                nav = com.vimaps.app.ui.NavUi(i, 900.0, plan.route.distance - plan.guidance[i].atDistance + 900, false, false,
+                    speedKmh = 9, remainingSec = 1260.0, pace = 1.6),
+            ),
+        )
+    }
+
     @Test fun arrived() {
         val plan = flyoverPlan()
         shot("11_arrived", "route_photo_3d",

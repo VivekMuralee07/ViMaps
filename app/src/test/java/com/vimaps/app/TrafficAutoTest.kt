@@ -46,8 +46,10 @@ class TrafficAutoTest {
     @Test fun autoFareFollowsTheMeter() {
         assertEquals(36, AutoFare.meter(1500.0))
         assertEquals(72, AutoFare.meter(4000.0))
-        val (lo, hi) = AutoFare.range(4000.0)
+        val (lo, hi) = AutoFare.range(4000.0, hour = 12)
         assertEquals(70, lo); assertTrue(hi in 90..100)
+        val (nlo, _) = AutoFare.range(4000.0, hour = 23)
+        assertEquals(110, nlo) // night: 1.5 x 72 = 108
     }
 
     @Test fun longWalksToTheMetroOfferAnAuto() {

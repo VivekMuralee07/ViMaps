@@ -24,12 +24,17 @@ class OsrmClient(
      * The best route first, then up to two alternatives OSRM found. [heading]: the direction the
      * user is moving (degrees), so a reroute carries on that way instead of starting with a U-turn.
      */
-    fun routes(from: LatLon, to: LatLon, alternatives: Boolean = true, heading: Double? = null): List<Route> {
+    /**
+     * [arriveLeft]: end with the destination on your left (kerb side: India drives on the left).
+     * The public server is set up for right-hand traffic, where "opposite" means the left side.
+     */
+    fun routes(from: LatLon, to: LatLon, alternatives: Boolean = true, heading: Double? = null, arriveLeft: Boolean = false): List<Route> {
         val url = String.format(
             Locale.US,
             "%s/route/v1/%s/%.6f,%.6f;%.6f,%.6f?steps=true&overview=full&geometries=geojson&annotations=nodes&alternatives=%s",
             baseUrl, profile, from.lon, from.lat, to.lon, to.lat, if (alternatives) "3" else "false",
-        ) + (heading?.let { String.format(Locale.US, "&bearings=%d,60;", ((it % 360 + 360) % 360).toInt()) } ?: "")
+        ) + (heading?.let { String.format(Locale.US, "&bearings=%d,60;", ((it % 360 + 360) % 360).toInt()) } ?: "") +
+            (if (arriveLeft && profile == "driving") "&approaches=;opposite" else "")
         val body = http.newCall(Request.Builder().url(url).header("User-Agent", USER_AGENT).build())
             .execute().use { resp ->
                 if (!resp.isSuccessful) throw IOException("Routing server returned HTTP ${resp.code}")

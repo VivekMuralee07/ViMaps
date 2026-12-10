@@ -51,8 +51,12 @@ data class TripLeg(
 object AutoFare {
     const val OFFER_OVER_M = 1_200.0
     fun meter(meters: Double): Int = (36 + 18 * ((meters / 1000.0) - 2).coerceAtLeast(0.0)).toInt()
-    fun range(meters: Double): Pair<Int, Int> {
-        val m = meter(meters)
+
+    /** Night fare (10 pm – 5 am): one and a half times the meter. */
+    fun isNight(hour: Int) = hour >= 22 || hour < 5
+
+    fun range(meters: Double, hour: Int = java.time.LocalTime.now(java.time.ZoneId.of("Asia/Kolkata")).hour): Pair<Int, Int> {
+        val m = meter(meters) * (if (isNight(hour)) 1.5 else 1.0)
         return roundTo10(m) to roundTo10(m * 1.3).coerceAtLeast(roundTo10(m) + 10)
     }
     private fun roundTo10(x: Number) = ((x.toDouble() + 5) / 10).toInt() * 10
@@ -196,7 +200,12 @@ class MetroRouter(net: MetroNetwork, buses: List<MetroLine> = emptyList()) {
         fun st(n: Node) = lines[n.line].stops[n.stop]
         fun placeLabel(n: Node) = if (isBus(n)) "${st(n).name} bus stop" else "${st(n).name} metro station"
 
-        legs += accessLeg(from, st(chain.first()).location, "Go to ${placeLabel(chain.first())}", fromName)
+        // Getting into a metro station (stairs, ticket, security check) and out again takes time
+        // the walk alone doesn't show.
+        val entry = if (isBus(chain.first())) 0.0 else STATION_ENTRY_MIN
+        val exit = if (isBus(chain.last())) 0.0 else STATION_EXIT_MIN
+        legs += accessLeg(from, st(chain.first()).location, "Go to ${placeLabel(chain.first())}", fromName, entry,
+            "Allow about ${STATION_ENTRY_MIN.toInt()} min to get through the entry and security check.")
         var i = 0
         var changes = 0
         var metroKm = 0.0
@@ -245,7 +254,8 @@ class MetroRouter(net: MetroNetwork, buses: List<MetroLine> = emptyList()) {
             i = j + 1
         }
         val last = chain.last()
-        legs += accessLeg(st(last).location, to, "Go to $toName", if (isBus(last)) "${st(last).name} bus stop" else "${st(last).name} station")
+        legs += accessLeg(st(last).location, to, "Go to $toName", if (isBus(last)) "${st(last).name} bus stop" else "${st(last).name} station", exit,
+            "Includes a minute or two to leave the station.")
 
         val walkM = legs.filter { it.kind == TripLegKind.WALK }.sumOf { it.distance }
         val lineNames = legs.filter { it.kind == TripLegKind.RIDE }.mapNotNull { it.lineName }
@@ -273,18 +283,19 @@ class MetroRouter(net: MetroNetwork, buses: List<MetroLine> = emptyList()) {
         if (legs.any { it.mode == TransitMode.BUS && it.kind == TripLegKind.RIDE }) {
             warnings += "Bus routes come from OpenStreetMap and may be incomplete or out of date. Confirm the route number at the stop."
         }
-        return MetroTrip(legs, total, walkM, changes, summary, fare, card, warnings, clock?.minuteOfDay)
+        return MetroTrip(legs, total + entry + exit, walkM, changes, summary, fare, card, warnings, clock?.minuteOfDay)
     }
 
-    private fun accessLeg(a: LatLon, b: LatLon, title: String, fromLabel: String): TripLeg {
+    private fun accessLeg(a: LatLon, b: LatLon, title: String, fromLabel: String, stationMin: Double = 0.0, stationNote: String = ""): TripLeg {
         val d = Geo.distance(a, b)
         val (kind, min) = access(d)
+        val note = if (stationMin > 0) " $stationNote" else ""
         return if (kind == TripLegKind.WALK) {
             TripLeg(kind, title.replaceFirst("Go to", "Walk to"),
-                "About ${Geo.formatDistance(d * DETOUR)} on foot from $fromLabel.", a, b, d * DETOUR, min, listOf(a, b))
+                "About ${Geo.formatDistance(d * DETOUR)} on foot from $fromLabel.$note", a, b, d * DETOUR, min + stationMin, listOf(a, b))
         } else {
             TripLeg(kind, title.replaceFirst("Go to", "Take an auto or cab to"),
-                "It's ${Geo.formatDistance(d * DETOUR)} from $fromLabel: too far to walk.", a, b, d * DETOUR, min, listOf(a, b))
+                "It's ${Geo.formatDistance(d * DETOUR)} from $fromLabel: too far to walk.$note", a, b, d * DETOUR, min + stationMin, listOf(a, b))
         }
     }
 
@@ -302,6 +313,9 @@ class MetroRouter(net: MetroNetwork, buses: List<MetroLine> = emptyList()) {
         private const val AUTO_M_PER_MIN = 18_000.0 / 60
         private const val AUTO_PICKUP_MIN = 5.0
         private const val CHANGE_MIN = 3.0
+        /** Stairs/escalator, token or card gate and the security check at a metro entry. */
+        const val STATION_ENTRY_MIN = 3.0
+        const val STATION_EXIT_MIN = 1.5
         const val MAX_WALK_M = 1_500.0
         private const val INTERCHANGE_M = 350.0
         private const val BUS_CHANGE_M = 250.0

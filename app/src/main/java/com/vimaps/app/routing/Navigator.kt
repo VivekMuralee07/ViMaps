@@ -20,6 +20,8 @@ class Navigator(private val plan: RoutePlan) {
         val routeBearing: Double? = null,
         /** The nearest point on the route: where the arrow is drawn while you're on it. */
         val snapped: LatLon? = null,
+        /** The "turn now" moment for a maneuver (for a vibration). */
+        val turnNow: Boolean = false,
     )
 
     /** Metres from [p] to the route near where you are now (not to a later part that passes close by). */
@@ -29,7 +31,8 @@ class Navigator(private val plan: RoutePlan) {
         return Geo.snap(p, g, (lastIndex - 10).coerceAtLeast(0), (lastIndex + 60).coerceAtMost(g.size - 1)).distance
     }
 
-    fun update(p: LatLon): Progress {
+    /** [speedKmh]: current speed, so prompts come at a set time before the turn, not a set distance. */
+    fun update(p: LatLon, speedKmh: Double? = null): Progress {
         val route = plan.route
         val cum = route.cumulative
         // Search near the last known position first so loops and flyover twins don't confuse us.
@@ -45,14 +48,12 @@ class Navigator(private val plan: RoutePlan) {
         val dist = (items[next].atDistance - travelled).coerceAtLeast(0.0)
         val item = items[next]
 
-        // On foot, turns are announced much closer: 120 m ahead and again at about 25 m.
-        val early = when {
-            plan.walking -> 120.0
-            item.kind == GuidanceKind.FLYOVER_UP || item.kind == GuidanceKind.STAY_BELOW -> 600.0
-            else -> 400.0
-        }
+        // On foot, turns are announced 120 m ahead and again at about 25 m. Driving, by time:
+        // about 25 s ahead (35 s for flyover ramps: you need to change lanes) and again about
+        // 6 s before, so prompts aren't too late at 60 km/h or too early in a jam.
+        val (early, now) = promptDistances(plan.walking, item.kind, speedKmh)
         val stage = when {
-            dist < (if (plan.walking) 25.0 else 80.0) -> 2
+            dist < now -> 2
             dist < early -> 1
             else -> 0
         }
@@ -64,7 +65,18 @@ class Navigator(private val plan: RoutePlan) {
         val onFly = plan.flyovers.any { it.onRoute && travelled in it.startDistance..it.endDistance }
         val g = route.geometry
         val bearing = if (g.size > 1) { val i = snap.index.coerceAtMost(g.size - 2); Geo.bearing(g[i], g[i + 1]) } else null
-        return Progress(travelled, (route.distance - travelled).coerceAtLeast(0.0), snap.distance, next, dist, onFly, speak, bearing, snap.point)
+        val turnNow = speak != null && stage == 2 && item.kind != GuidanceKind.ARRIVE && item.kind != GuidanceKind.DEPART
+        return Progress(travelled, (route.distance - travelled).coerceAtLeast(0.0), snap.distance, next, dist, onFly, speak, bearing, snap.point, turnNow)
+    }
+
+    /** The two announcement distances (early, now) in metres at [speedKmh]. */
+    fun promptDistances(walking: Boolean, kind: GuidanceKind, speedKmh: Double?): Pair<Double, Double> {
+        if (walking) return 120.0 to 25.0
+        val ms = (speedKmh ?: 30.0).coerceAtLeast(10.0) / 3.6
+        val ramp = kind == GuidanceKind.FLYOVER_UP || kind == GuidanceKind.STAY_BELOW
+        val early = (ms * if (ramp) 35 else 25).coerceIn(if (ramp) 350.0 else 200.0, if (ramp) 1_200.0 else 900.0)
+        val now = (ms * 6).coerceIn(50.0, 200.0)
+        return early to now
     }
 
     private fun spokenDistance(m: Double) = when {

@@ -89,6 +89,14 @@ import com.vimaps.app.routing.TripLegKind
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.LocalTaxi
+import androidx.compose.material.icons.filled.Business
+import androidx.compose.material.icons.filled.Hotel
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.LocalGasStation
+import androidx.compose.material.icons.filled.LocalPharmacy
+import androidx.compose.material.icons.filled.LocalHospital
+import androidx.compose.material.icons.filled.LocalCafe
+import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Traffic
 import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material.icons.filled.SyncAlt
@@ -553,6 +561,16 @@ private fun Suggestions(state: UiState, actions: MapActions) {
                     items(saved.recents) { p -> SuggestionRow(Icons.Filled.History, VM.TextDim, p.name, p.area) { actions.onPlaceChosen(p) } }
                 }
             }
+            // Typing: your own places that match come first (Home, Work, starred).
+            if (!showSaved) {
+                val q = state.query.trim().lowercase()
+                fun hit(label: String, p: Place) = label.lowercase().startsWith(q) || p.name.lowercase().contains(q)
+                saved.home?.takeIf { hit("home", it) }?.let { h -> item { SuggestionRow(Icons.Filled.Home, VM.Teal, "Home", h.name) { actions.onPlaceChosen(h.copy(name = "Home", area = h.name)) } } }
+                saved.work?.takeIf { hit("work", it) }?.let { w -> item { SuggestionRow(Icons.Filled.Work, VM.Sky, "Work", w.name) { actions.onPlaceChosen(w.copy(name = "Work", area = w.name)) } } }
+                items(saved.favorites.filter { it.name.lowercase().contains(q) }.take(3)) { p ->
+                    SuggestionRow(Icons.Filled.Star, VM.Amber, p.name, p.area) { actions.onPlaceChosen(p) }
+                }
+            }
             if (state.searchTarget == SearchTarget.ORIGIN) item {
                 Row(
                     Modifier.fillMaxWidth().clickable { actions.onUseMyLocation() }.padding(horizontal = 16.dp, vertical = 11.dp),
@@ -573,17 +591,25 @@ private fun Suggestions(state: UiState, actions: MapActions) {
                 items(Bengaluru.search("", 5)) { p -> SuggestionRow(categoryIcon(p.category), categoryColor(p.category), p.name, p.area) { actions.onPlaceChosen(p) } }
             }
             items(state.suggestions) { p ->
+                val (icon, tint) = placeTypeIcon(p)
+                // How far it is from you, unless the subtitle already says ("Cafe · 450 m").
+                val far = state.myLocation?.let { me -> Geo.formatDistance(Geo.distance(me, p.location)) }
+                    ?.takeIf { !Regex("""\d+(\.\d+)? k?m\b""").containsMatchIn(p.area) }
                 Row(
                     Modifier.fillMaxWidth().clickable { actions.onPlaceChosen(p) }.padding(horizontal = 16.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.size(36.dp).clip(CircleShape).background(categoryColor(p.category).copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
-                        Icon(categoryIcon(p.category), null, tint = categoryColor(p.category), modifier = Modifier.size(18.dp))
+                    Box(Modifier.size(36.dp).clip(CircleShape).background(tint.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+                        Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp))
                     }
                     Spacer(Modifier.width(12.dp))
-                    Column {
+                    Column(Modifier.weight(1f)) {
                         Text(p.name, color = VM.Text, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(p.area, color = VM.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    far?.let {
+                        Spacer(Modifier.width(8.dp))
+                        Text(it, color = VM.TextFaint, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
@@ -1101,11 +1127,13 @@ private fun TripLegCard(leg: TripLeg, selected: Boolean, onClick: () -> Unit) {
 @Composable
 private fun AutoOption(leg: TripLeg) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val (lo, hi) = com.vimaps.app.routing.AutoFare.range(leg.distance)
+    val hour = java.time.LocalTime.now(java.time.ZoneId.of("Asia/Kolkata")).hour
+    val (lo, hi) = com.vimaps.app.routing.AutoFare.range(leg.distance, hour)
+    val night = com.vimaps.app.routing.AutoFare.isNight(hour)
     val mins = kotlin.math.ceil(com.vimaps.app.routing.AutoFare.minutes(leg.distance)).toInt()
     Column(Modifier.padding(top = 8.dp)) {
         Text(
-            (if (leg.kind == TripLegKind.WALK) "Or take an auto: " else "Auto: ") + "about ₹$lo–$hi · ~$mins min",
+            (if (leg.kind == TripLegKind.WALK) "Or take an auto: " else "Auto: ") + "about ₹$lo–$hi · ~$mins min" + (if (night) " · night fare" else ""),
             color = VM.Amber, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
         )
         Spacer(Modifier.height(4.dp))
@@ -1286,9 +1314,9 @@ private fun NavBanner(state: UiState) {
     // Solid colours read at a glance: green for turns, amber for flyovers, rose to stay below.
     val solid by androidx.compose.animation.animateColorAsState(
         when { fly -> Color(0xFFC27400); below -> Color(0xFF9E1F55); else -> Color(0xFF0B7A62) }, tween(500), label = "bannerColour")
-    // Fills over the last 400 m to the turn.
+    // Fills up as you get to the turn: over the whole stretch, so it always shows how far along you are.
     val approach by androidx.compose.animation.core.animateFloatAsState(
-        if (nav.distanceToNext < 400) (1f - (nav.distanceToNext / minOf(400.0, g.legDistance.coerceAtLeast(50.0))).toFloat()).coerceIn(0f, 1f) else 0f,
+        (1f - (nav.distanceToNext / g.legDistance.coerceAtLeast(50.0)).toFloat()).coerceIn(0.02f, 1f),
         tween(900), label = "approach")
     val then = plan.guidance.getOrNull(nav.nextIndex + 1)?.takeIf { it.atDistance - g.atDistance < 400 && it.kind != GuidanceKind.ARRIVE }
     Column(Modifier.padding(horizontal = 12.dp)) {
@@ -1365,17 +1393,31 @@ private fun NavBanner(state: UiState) {
 private fun NavBottom(state: UiState, actions: MapActions) {
     val plan = state.plan ?: return
     val nav = state.nav ?: return
-    val remainingTime = plan.route.duration * (nav.remaining / plan.route.distance.coerceAtLeast(1.0))
+    // Learns from your actual pace (EtaEstimator); the plan's time until there's enough to go on.
+    val remainingTime = nav.remainingSec ?: (plan.route.duration * (nav.remaining / plan.route.distance.coerceAtLeast(1.0)))
     Column {
-    if (!state.following) {
-        Row(
-            Modifier.padding(start = 14.dp).clip(RoundedCornerShape(22.dp)).background(VM.Accent)
-                .clickable(onClick = actions::onRecenter).padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Filled.Navigation, null, tint = VM.Night, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Re-centre", color = VM.Night, style = MaterialTheme.typography.labelLarge)
+    Row(Modifier.padding(start = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!state.following) {
+            Row(
+                Modifier.clip(RoundedCornerShape(22.dp)).background(VM.Accent)
+                    .clickable(onClick = actions::onRecenter).padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Navigation, null, tint = VM.Night, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Re-centre", color = VM.Night, style = MaterialTheme.typography.labelLarge)
+            }
+        } else {
+            Glass(shape = RoundedCornerShape(22.dp), elevation = 6.dp) {
+                Row(
+                    Modifier.clickable(onClick = actions::onRouteOverview).padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.Route, null, tint = VM.Teal, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Overview", color = VM.Text, style = MaterialTheme.typography.labelLarge)
+                }
+            }
         }
     }
     // Slim trip bar: time left, arrival time and distance, then Exit.
@@ -1387,7 +1429,14 @@ private fun NavBottom(state: UiState, actions: MapActions) {
                 Text(Geo.formatDuration(remainingTime), color = VM.Teal, fontWeight = FontWeight.Black, fontSize = 30.sp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Arrive ${MetroInfo.format(arrive)}", color = VM.Text, style = MaterialTheme.typography.titleMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Arrive ${MetroInfo.format(arrive)}", color = VM.Text, style = MaterialTheme.typography.titleMedium)
+                        // Moving slower or faster than planned: say so, gently.
+                        when {
+                            nav.pace > 1.25 -> Text("  · heavy traffic", color = VM.Amber, style = MaterialTheme.typography.labelMedium)
+                            nav.pace < 0.85 -> Text("  · clear roads", color = VM.Teal, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                     Text("${Geo.formatDistance(nav.remaining)} · ${plan.destinationName}", color = VM.TextDim, style = MaterialTheme.typography.bodyMedium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -1891,6 +1940,32 @@ internal fun rememberTap(onClick: () -> Unit): () -> Unit {
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val latest by androidx.compose.runtime.rememberUpdatedState(onClick)
     return remember(haptic) { { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove); latest() } }
+}
+
+/**
+ * An icon for what a search result is, read from its type label or name ("Cafe · 450 m",
+ * "Apollo Hospital", "Indiranagar metro station"…), falling back to its category.
+ */
+fun placeTypeIcon(p: Place): Pair<ImageVector, Color> {
+    val t = (p.area + " " + p.name).lowercase()
+    fun has(vararg w: String) = w.any { t.contains(it) }
+    return when {
+        has("restaurant", "food", "biryani", "dhaba", "darshini", "bhavan", "fast food", "food court") -> Icons.Filled.Restaurant to Color(0xFFFF8A3D)
+        has("cafe", "café", "coffee", "bakery", "tea", "juice", "ice cream") -> Icons.Filled.LocalCafe to Color(0xFFB07A4F)
+        has("hospital", "clinic", "doctors", "medical", "health") -> Icons.Filled.LocalHospital to Color(0xFFFF5C6C)
+        has("pharmacy", "chemist", "medplus", "apollo pharmacy") -> Icons.Filled.LocalPharmacy to Color(0xFF5CD68A)
+        has("fuel", "petrol", "indian oil", "bharat petroleum", "hp petrol", "charging") -> Icons.Filled.LocalGasStation to Color(0xFFFF7A45)
+        has("metro", "railway", "station", "train") -> Icons.Filled.Train to Color(0xFF8E3FBF)
+        has("bus stop", "bus station", "bus stand", "bmtc") -> Icons.Filled.DirectionsBus to Color(0xFF3BA7FF)
+        has("school", "college", "university", "institute", "kindergarten") -> Icons.Filled.School to Color(0xFF7FA8FF)
+        has("mall", "supermarket", "market", "shop", "store", "mart") -> Icons.Filled.ShoppingBag to Color(0xFFE8A0FF)
+        has("hotel", "guest house", "hostel", "lodge", "residency") -> Icons.Filled.Hotel to Color(0xFF5AD1FF)
+        has("park", "garden", "lake", "playground") -> Icons.Filled.Park to Color(0xFF5CD68A)
+        has("bank", "atm") -> Icons.Filled.AccountBalance to Color(0xFF4FC3F7)
+        has("temple", "church", "mosque", "masjid", "gurudwara") -> Icons.Filled.Place to Color(0xFFFFB020)
+        has("office", "tech park", "it park", "company") -> Icons.Filled.Business to Color(0xFF9BAED6)
+        else -> categoryIcon(p.category) to categoryColor(p.category)
+    }
 }
 
 fun categoryIcon(c: Place.Category): ImageVector = when (c) {

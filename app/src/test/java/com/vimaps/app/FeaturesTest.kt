@@ -186,7 +186,8 @@ class MetroRouterTest {
         assertEquals("Green Line towards Rashtreeya Vidyalaya Road", t.legs[3].title)
         assertTrue(t.legs[3].detail.contains("get off at Lalbagh"))
         assertEquals(1, t.changes)
-        assertTrue("about 30 min, was ${t.minutes}", t.minutes in 20.0..45.0)
+        // Includes about 4.5 min to get into and out of the stations.
+        assertTrue("about 35–45 min, was ${t.minutes}", t.minutes in 25.0..50.0)
     }
 
     @Test
