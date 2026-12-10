@@ -36,6 +36,12 @@ object TimetableTrip {
             val wait = ((ride.departSec - t) / 60).roundToInt().coerceAtLeast(0)
             if (wait > 45) warnings += "The metro isn't running now: the next ${ride.line} train from ${tt.stations[a!!].name} is at ${clock(ride.departSec)}."
             if (!ride.laterTrain) warnings += "That's the last ${ride.line} train from ${tt.stations[a!!].name} today (${clock(ride.departSec)})."
+            else tt.lastDeparture(a!!, b!!, date)?.let { last ->
+                // The last train is close: say how long is left to catch it.
+                val spare = (last - t) / 60
+                if (spare in 0.0..45.0 && wait <= 45) warnings += "Last ${ride.line} train from ${tt.stations[a].name} leaves at ${clock(last)}: " +
+                    "you'd reach the platform with about ${spare.toInt()} min to spare."
+            }
             val newLeg = leg.copy(
                 title = leg.title.replace(Regex(" towards .*$"), " towards ${ride.headsign}"),
                 minutes = (ride.arriveSec - ride.departSec) / 60.0,

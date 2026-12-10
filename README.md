@@ -7,9 +7,9 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 |---|---|---|---|---|---|---|---|---|
 | ![](docs/screenshots/0_splash.png) | ![](docs/screenshots/1_opening_photo_3d.png) | ![](docs/screenshots/2_opening_city_3d.png) | ![](docs/screenshots/3_opening_night_3d.png) | ![](docs/screenshots/20_layers_picker.png) | ![](docs/screenshots/24_nearest_metro_open.png) | ![](docs/screenshots/4_route_flyover.png) | ![](docs/screenshots/5_tapped_place.png) | ![](docs/screenshots/21_place_card_city.png) |
 
-| Route options | Walking route | Metro directions | Stops in between | Auto for the last mile | 3D flyovers (Silk Board) | Next trains at a station | Food nearby | Petrol & more nearby | Metro navigation | Full-screen 3D preview | Saved places | Driving: lanes, speed, camera | Arrived | Settings & offline map | Trip history |---|
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| ![](docs/screenshots/8_route_options.png) | ![](docs/screenshots/23_walk_route.png) | ![](docs/screenshots/13_metro_directions.png) | ![](docs/screenshots/25_metro_stops.png) | ![](docs/screenshots/26_metro_auto.png) | ![](docs/screenshots/flyovers_3d.png) | ![](docs/screenshots/17_station_next_trains.png) | ![](docs/screenshots/18_food_nearby.png) | ![](docs/screenshots/19_nearby_petrol.png) | ![](docs/screenshots/15_metro_navigating.png) | ![](docs/screenshots/14_3d_preview_full_screen.png) | ![](docs/screenshots/9_saved_places.png) | ![](docs/screenshots/10_navigating.png) | ![](docs/screenshots/27_navigating_traffic.png) | ![](docs/screenshots/11_arrived.png) | ![](docs/screenshots/12_settings_offline.png) | ![](docs/screenshots/16_trip_history.png) |
+| Route options | Leave at, avoid tolls | Commute card | Walking route | Metro directions | Stops in between | Auto for the last mile | 3D flyovers (Silk Board) | Next trains at a station | Food nearby | Petrol & more nearby | Metro navigation | Full-screen 3D preview | Saved places | Driving: lanes, speed, camera | Arrived | Settings & offline map | Trip history |---|
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| ![](docs/screenshots/8_route_options.png) | ![](docs/screenshots/28_leave_at.png) | ![](docs/screenshots/29_commute.png) | ![](docs/screenshots/23_walk_route.png) | ![](docs/screenshots/13_metro_directions.png) | ![](docs/screenshots/25_metro_stops.png) | ![](docs/screenshots/26_metro_auto.png) | ![](docs/screenshots/flyovers_3d.png) | ![](docs/screenshots/17_station_next_trains.png) | ![](docs/screenshots/18_food_nearby.png) | ![](docs/screenshots/19_nearby_petrol.png) | ![](docs/screenshots/15_metro_navigating.png) | ![](docs/screenshots/14_3d_preview_full_screen.png) | ![](docs/screenshots/9_saved_places.png) | ![](docs/screenshots/10_navigating.png) | ![](docs/screenshots/27_navigating_traffic.png) | ![](docs/screenshots/30_nav_parking_speed.png) | ![](docs/screenshots/11_arrived.png) | ![](docs/screenshots/12_settings_offline.png) | ![](docs/screenshots/16_trip_history.png) |
 
 ## Features
 
@@ -57,6 +57,21 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 - If no station is within about 1.5 km, it suggests an auto or cab for that part instead. For short trips it says walking is quicker.
 - Each step can be tapped to show it on the map. Rides are drawn in the line's colour, walks as dotted lines.
 - Since 1.0.8, metro rides use BMRCL's published timetable (see below). Walks and buses are estimates. The station order comes from OpenStreetMap, downloaded once and cached.
+
+**New in 1.0.23: when to leave, and steadier navigation**
+- **Leave at / Arrive by.** Tap "Leave now" on the route sheet to pick a time. Drive times then use that hour's typical traffic, and with "Arrive by" ViMaps works out when to leave. Metro directions use the timetable for that time.
+- **A quieter time to leave.** If leaving within the next 2 hours would save at least 5 minutes of typical traffic, the route sheet says so ("Leave at 8:15 pm to save about 16 min"); tap it to plan for that time.
+- **Route options ranked after traffic.** Options are now sorted by their time with traffic, so "fastest" really is the fastest at that hour.
+- **Avoid tolls, fewer jams.** "Avoid tolls" picks a toll-free option when there is one. Tolls are recognised by road name (Electronic City Flyover, NICE Road, the Mysuru expressway…); the free router can't be told to avoid them, so if every option it finds uses a toll, the sheet says so. "Fewer jams" picks the option through the fewest well-known jam spots (Silk Board, Hebbal, KR Puram…) if it costs at most 5 minutes more.
+- **Traffic for autos and buses too.** In metro directions, the auto and bus parts now use the same hour-of-day and jam-spot estimate as driving, instead of one fixed speed all day. (The auto fare's night rate is unchanged.)
+- **Better metro times.** Changing lines at Majestic now allows 6 minutes (two levels and big crowds), RV Road 4. Near the end of service, the trip says when the last train leaves and how much time you'd have to spare. Weekday rush hours get a note that trains are usually packed.
+- **Steadier arrow.** GPS fixes are smoothed (carried forward at your speed and heading, then blended by accuracy), a single wild jump is ignored, and the heading is held while you're stopped at a signal, so the arrow doesn't jitter or spin.
+- **Commute card.** If Home or Work is saved, the home screen shows the drive there right now, e.g. "Home · 42 min now". After you've driven it twice, it also shows your usual time and says when it's slower than usual. Tap to go.
+- **Speed warning.** More than 10 km/h over the posted limit (where OpenStreetMap has one), the speed readout turns red with "SLOW DOWN" and a soft beep, at most every 30 seconds.
+- **Parking.** The route sheet has a Parking button for the destination. While driving, within 1.5 km of the end, ViMaps offers the nearest car park within about 600 m of the destination; tap it to drive there instead.
+- **Share ETA.** While driving, "Share ETA" sends "On my way to X. Reaching around 6:45 pm" with any app (WhatsApp, SMS…). It's a message, not live tracking.
+
+As before, this was checked with unit tests and screenshots only, not yet on a phone.
 
 **New in 1.0.22: smarter estimates and a better nav screen**
 - **Arrival time learns your real pace.** After about 45 seconds of driving, ViMaps compares how far you've actually got with what the route planned, and adjusts the remaining time, mostly for the next 3 km and partly beyond. In a jam the time goes up; on clear roads it comes down. The bottom bar says "heavy traffic" or "clear roads" when your pace is clearly off the plan.
