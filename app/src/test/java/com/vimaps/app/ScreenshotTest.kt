@@ -153,7 +153,45 @@ class ScreenshotTest {
         val alt = plan.copy(route = plan.route.copy(duration = plan.route.duration * 1.35, distance = plan.route.distance * 1.04), flyovers = emptyList())
         shot(
             "8_route_options", "route_photo_3d",
-            UiState(showSplash = false, sheet = Sheet.ROUTE, plan = plan, plans = listOf(plan, alt), planIndex = 0, selectedPlace = ecity, origin = silk),
+            UiState(showSplash = false, sheet = Sheet.ROUTE, plan = plan, plans = listOf(plan, alt), planIndex = 0, selectedPlace = ecity, origin = silk,
+                clockMillis = 1_796_820_900_000L),
+        )
+    }
+
+    /** Leave at 6:30 pm: arrival time, a quieter time to leave, a toll option, avoid chips. */
+    @Test fun leaveAtAndAvoid() {
+        val now = 1_796_820_900_000L // Wed 6:25 pm IST
+        val leave = now + 5 * 60_000L
+        val base = flyoverPlan()
+        val plan = base.copy(leaveMillis = leave, betterLeave = com.vimaps.app.routing.LeaveTime.Better(leave + 105 * 60_000L, 16 * 60.0),
+            traffic = com.vimaps.app.routing.TrafficInfo(14 * 60.0, "6 pm", "Silk Board"))
+        val toll = plan.copy(route = plan.route.copy(duration = plan.route.duration * 0.85, distance = plan.route.distance * 1.02), toll = "Electronic City Flyover")
+        shot(
+            "28_leave_at", "route_photo_3d",
+            UiState(showSplash = false, sheet = Sheet.ROUTE, plan = plan, plans = listOf(toll, plan), planIndex = 1, selectedPlace = ecity, origin = silk,
+                clockMillis = now, departure = com.vimaps.app.ui.Departure(leave, arriveBy = false),
+                settings = com.vimaps.app.data.Settings(avoidTolls = true)),
+        )
+    }
+
+    @Test fun commuteCard() {
+        val home = Bengaluru.places.first { it.name == "Jayanagar 4th Block" }
+        shot("29_commute", "city_3d", UiState(showSplash = false, mode = MapMode.CITY_3D, nearbyMetro = nearbyMetro(),
+            commute = com.vimaps.app.ui.CommuteUi(true, home, 42 * 60.0, 35 * 60.0, "Outer Ring Road")))
+    }
+
+    /** Close to the destination, over the limit: red speed readout and parking offered. */
+    @Test fun navigatingParkingAndSpeed() {
+        val plan = flyoverPlan()
+        val i = plan.guidance.lastIndex - 1
+        val park = com.vimaps.app.data.Eatery("way/1", "Electronic City Phase 1 Parking", com.vimaps.app.data.EatKind.PARKING, plan.destination, 180.0)
+        shot(
+            "30_nav_parking_speed", "route_photo_3d",
+            UiState(
+                showSplash = false, sheet = Sheet.NAVIGATING, plan = plan, selectedPlace = ecity, origin = silk, following = true,
+                clockMillis = 1_796_820_900_000L, parking = park,
+                nav = com.vimaps.app.ui.NavUi(i, 350.0, 900.0, false, false, speedLimit = 60, speedKmh = 74, overLimit = true),
+            ),
         )
     }
 

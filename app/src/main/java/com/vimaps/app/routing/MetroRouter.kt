@@ -60,8 +60,12 @@ object AutoFare {
         return roundTo10(m) to roundTo10(m * 1.3).coerceAtLeast(roundTo10(m) + 10)
     }
     private fun roundTo10(x: Number) = ((x.toDouble() + 5) / 10).toInt() * 10
-    /** Minutes by auto in city traffic (about 18 km/h) plus a few minutes to get one. */
-    fun minutes(meters: Double) = meters / 300.0 + 4
+    /**
+     * Minutes by auto plus a few to get one: about 26 km/h on empty roads, slowed by [traffic]
+     * (the hour's typical traffic and any jam spot on the way, see [LegTraffic]).
+     */
+    fun minutes(meters: Double, traffic: Double = LegTraffic.TYPICAL) = meters / FREE_M_PER_MIN * traffic + 4
+    const val FREE_M_PER_MIN = 26_000.0 / 60
 }
 
 data class MetroTrip(
@@ -114,18 +118,29 @@ class MetroRouter(net: MetroNetwork, buses: List<MetroLine> = emptyList()) {
         return out
     }
 
-    private fun access(d: Double): Pair<TripLegKind, Double> {
+    /** The departure time, for traffic on auto and bus legs (null: a typical daytime hour). */
+    private var time: java.time.LocalDateTime? = null
+
+    private fun access(a: LatLon, b: LatLon): Pair<TripLegKind, Double> {
+        val d = Geo.distance(a, b)
         val walk = d * DETOUR / WALK_M_PER_MIN
         return if (d * DETOUR <= MAX_WALK_M) TripLegKind.WALK to walk
-        else TripLegKind.AUTO to (d * DETOUR / AUTO_M_PER_MIN + AUTO_PICKUP_MIN)
+        else TripLegKind.AUTO to (d * DETOUR / AutoFare.FREE_M_PER_MIN * LegTraffic.factor(a, b, time) + AUTO_PICKUP_MIN)
     }
+
+    /** Minutes to change lines at [n]: longer at the big interchanges (Majestic's two levels). */
+    private fun changeMin(n: Node, m: Node): Double =
+        if (isBus(n) || isBus(m)) CHANGE_MIN else MetroInfo.interchangeMinutes(lines[n.line].stops[n.stop].name)
 
     private fun waitAt(n: Node, clock: MetroInfo.Clock?): Double =
         if (isBus(n)) BUS_WAIT_MIN
         else clock?.let { MetroInfo.headway(lines[n.line].name, it) / 2 } ?: METRO_WAIT_MIN
 
-    private fun rideMinutes(n: Node, d: Double) =
-        if (isBus(n)) d * BUS_DETOUR / BUS_M_PER_MIN + BUS_DWELL_MIN else d / METRO_M_PER_MIN + METRO_DWELL_MIN
+    private fun rideMinutes(n: Node, a: LatLon, b: LatLon): Double {
+        val d = Geo.distance(a, b)
+        return if (isBus(n)) d * BUS_DETOUR / BUS_FREE_M_PER_MIN * LegTraffic.factor(a, b, time) + BUS_DWELL_MIN
+        else d / METRO_M_PER_MIN + METRO_DWELL_MIN
+    }
 
     /**
      * Best trip from [from] to [to], leaving at [departMillis] (for frequencies, last-train
@@ -134,6 +149,7 @@ class MetroRouter(net: MetroNetwork, buses: List<MetroLine> = emptyList()) {
     fun plan(from: LatLon, fromName: String, to: LatLon, toName: String, departMillis: Long? = null): MetroTrip? {
         if (lines.isEmpty()) return null
         val clock = departMillis?.let { MetroInfo.clock(it) }
+        time = departMillis?.let { istTime(it) }
         val board = endpointCosts(from)
         val alight = endpointCosts(to)
 
@@ -153,7 +169,7 @@ class MetroRouter(net: MetroNetwork, buses: List<MetroLine> = emptyList()) {
                 if (j !in line.stops.indices) continue
                 // Bus relations run one way: only forward along the stop order.
                 if (line.mode == TransitMode.BUS && j < n.stop) continue
-                relax(State(Node(n.line, j), true), c + rideMinutes(n, Geo.distance(line.stops[n.stop].location, line.stops[j].location)), s)
+                relax(State(Node(n.line, j), true), c + rideMinutes(n, line.stops[n.stop].location, line.stops[j].location), s)
             }
             if (!s.rode) continue
             // Change: metro↔metro at interchanges (up to 350 m), anything involving a bus within 250 m.
@@ -161,7 +177,7 @@ class MetroRouter(net: MetroNetwork, buses: List<MetroLine> = emptyList()) {
                 if (m.line == n.line) continue
                 val d = Geo.distance(loc(n), loc(m))
                 if ((isBus(n) || isBus(m)) && d > BUS_CHANGE_M) continue
-                relax(State(m, true), c + d * DETOUR / WALK_M_PER_MIN + CHANGE_MIN + waitAt(m, clock), s)
+                relax(State(m, true), c + d * DETOUR / WALK_M_PER_MIN + changeMin(n, m) + waitAt(m, clock), s)
             }
         }
 
@@ -189,10 +205,10 @@ class MetroRouter(net: MetroNetwork, buses: List<MetroLine> = emptyList()) {
      */
     private fun endpointCosts(p: LatLon): Map<Node, Double> {
         val walkable = near(p, MAX_WALK_M / DETOUR)
-        if (walkable.isNotEmpty()) return walkable.associateWith { access(Geo.distance(p, loc(it))).second }
+        if (walkable.isNotEmpty()) return walkable.associateWith { access(p, loc(it)).second }
         val metro = nodes.filter { !isBus(it) }.ifEmpty { nodes }
         val nearest = metro.map { loc(it) }.distinct().sortedBy { Geo.distance(p, it) }.take(3).toSet()
-        return metro.filter { loc(it) in nearest }.associateWith { access(Geo.distance(p, loc(it))).second }
+        return metro.filter { loc(it) in nearest }.associateWith { access(p, loc(it)).second }
     }
 
     private fun buildTrip(chain: List<Node>, from: LatLon, fromName: String, to: LatLon, toName: String, total: Double, clock: MetroInfo.Clock?): MetroTrip {
@@ -229,7 +245,7 @@ class MetroRouter(net: MetroNetwork, buses: List<MetroLine> = emptyList()) {
                     if (bus) "Board at ${st(a).name}. Ride $n stop${if (n > 1) "s" else ""} and get off at ${st(b).name}. Check the route number on the bus."
                     else "Board at ${st(a).name}. Ride $n stop${if (n > 1) "s" else ""} and get off at ${st(b).name}.",
                     st(a).location, st(b).location, if (bus) dist * BUS_DETOUR else dist,
-                    path.zipWithNext { p, q -> rideMinutes(a, Geo.distance(p, q)) }.sum(), path,
+                    path.zipWithNext { p, q -> rideMinutes(a, p, q) }.sum(), path,
                     line.name, line.colour, n, range.map { line.stops[it].name }, line.mode,
                     stopLocations = path,
                 )
@@ -239,15 +255,17 @@ class MetroRouter(net: MetroNetwork, buses: List<MetroLine> = emptyList()) {
                 val nl = lines[next.line]
                 changes++
                 val walk = Geo.distance(st(b).location, st(next).location)
+                val changeMinutes = changeMin(b, next)
                 val title = if (nl.mode == TransitMode.BUS) "Change to ${nl.name} at ${st(next).name}" else "Change to the ${nl.name} at ${st(b).name}"
                 legs += TripLeg(
                     TripLegKind.CHANGE, title,
                     when {
                         nl.mode == TransitMode.BUS -> "Walk about ${Geo.formatDistance(walk * DETOUR)} to the ${st(next).name} bus stop."
                         walk > 60 -> "Walk about ${Geo.formatDistance(walk * DETOUR)} to the ${nl.name} platform at ${st(next).name}."
+                        changeMinutes > CHANGE_MIN -> "Follow the signs to the ${nl.name} platforms: a big interchange, allow about ${changeMinutes.toInt()} min."
                         else -> "Follow the signs to the ${nl.name} platforms."
                     },
-                    st(b).location, st(next).location, walk, walk * DETOUR / WALK_M_PER_MIN + CHANGE_MIN,
+                    st(b).location, st(next).location, walk, walk * DETOUR / WALK_M_PER_MIN + changeMinutes,
                     listOf(st(b).location, st(next).location), nl.name, nl.colour, mode = nl.mode,
                 )
             }
@@ -280,6 +298,10 @@ class MetroRouter(net: MetroNetwork, buses: List<MetroLine> = emptyList()) {
                     warnings += "Late trip: the last trains leave around ${MetroInfo.format(MetroInfo.LAST)}. You might miss a connection; check the BMRCL app."
             }
         }
+        if (clock != null && metroSegments > 0) {
+            val boardAt = clock.minuteOfDay + legs.first().minutes.toInt()
+            MetroInfo.crowding(MetroInfo.Clock(boardAt % (24 * 60), clock.sunday))?.let { warnings += it }
+        }
         if (legs.any { it.mode == TransitMode.BUS && it.kind == TripLegKind.RIDE }) {
             warnings += "Bus routes come from OpenStreetMap and may be incomplete or out of date. Confirm the route number at the stop."
         }
@@ -288,7 +310,7 @@ class MetroRouter(net: MetroNetwork, buses: List<MetroLine> = emptyList()) {
 
     private fun accessLeg(a: LatLon, b: LatLon, title: String, fromLabel: String, stationMin: Double = 0.0, stationNote: String = ""): TripLeg {
         val d = Geo.distance(a, b)
-        val (kind, min) = access(d)
+        val (kind, min) = access(a, b)
         val note = if (stationMin > 0) " $stationNote" else ""
         return if (kind == TripLegKind.WALK) {
             TripLeg(kind, title.replaceFirst("Go to", "Walk to"),
@@ -304,15 +326,14 @@ class MetroRouter(net: MetroNetwork, buses: List<MetroLine> = emptyList()) {
         private const val METRO_M_PER_MIN = 32_000.0 / 60
         private const val METRO_DWELL_MIN = 0.5
         private const val METRO_WAIT_MIN = 4.0
-        /** BMTC buses in city traffic: about 14 km/h. */
-        private const val BUS_M_PER_MIN = 14_000.0 / 60
+        /** BMTC buses on empty roads, about 20 km/h; about 14 km/h in typical daytime traffic. */
+        private const val BUS_FREE_M_PER_MIN = 20_000.0 / 60
         private const val BUS_DWELL_MIN = 0.4
         private const val BUS_WAIT_MIN = 8.0
         private const val BUS_DETOUR = 1.2
         const val WALK_M_PER_MIN = 4_800.0 / 60
-        private const val AUTO_M_PER_MIN = 18_000.0 / 60
         private const val AUTO_PICKUP_MIN = 5.0
-        private const val CHANGE_MIN = 3.0
+        const val CHANGE_MIN = 3.0
         /** Stairs/escalator, token or card gate and the security check at a metro entry. */
         const val STATION_ENTRY_MIN = 3.0
         const val STATION_EXIT_MIN = 1.5

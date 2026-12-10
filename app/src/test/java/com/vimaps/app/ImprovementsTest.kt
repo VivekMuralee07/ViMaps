@@ -60,7 +60,9 @@ class ImprovementsTest {
         assertNotNull(day.fare)
         assertTrue(day.fare!! in 20..40)
         assertEquals(10 * 60 + day.minutes.toInt(), day.arriveMinute)
-        assertTrue(day.warnings.isEmpty())
+        // 10 am on a weekday: only the rush-hour crowding note.
+        assertEquals(1, day.warnings.size)
+        assertTrue(day.warnings.single().contains("Rush hour"))
         val night = r.plan(LatLon(12.9796, 77.5906), "Vidhana Soudha", LatLon(12.9507, 77.5848), "Lalbagh", ist(2026, 12, 8, 23, 50))!!
         assertTrue(night.warnings.any { it.contains("isn't running") })
         // Off-peak waits are longer than peak waits.

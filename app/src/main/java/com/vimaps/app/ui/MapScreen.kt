@@ -64,6 +64,9 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DirectionsSubway
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.LocalParking
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
@@ -273,7 +276,10 @@ fun MapScreen(
                 when (sheet) {
                     "preview" -> FlyThroughHud(state, actions)
                     "eats" -> EatsPanel(state, actions)
-                    Sheet.NONE -> if (!state.searchActive && !state.showAbout && state.nearbyMetro != null) NearbyMetroButton(state, actions, metroOpen) { metroOpen = it }
+                    Sheet.NONE -> if (!state.searchActive && !state.showAbout && (state.nearbyMetro != null || state.commute != null)) Column {
+                        state.commute?.let { CommuteCard(it, actions) }
+                        if (state.nearbyMetro != null) NearbyMetroButton(state, actions, metroOpen) { metroOpen = it }
+                    }
                         else Spacer(Modifier.height(1.dp))
                     Sheet.PLACE -> state.selectedPlace?.let { PlaceCard(it, state, actions) }
                     Sheet.ROUTE -> RouteSheet(state, actions)
@@ -698,6 +704,45 @@ private fun NearbyMetroButton(state: UiState, actions: MapActions, open: Boolean
     }
 }
 
+/** Home screen: the drive Home (or to Work) right now, against your usual time; tap to go. */
+@Composable
+private fun CommuteCard(c: CommuteUi, actions: MapActions) {
+    val src = rememberPress()
+    val tap = rememberTap(actions::onCommuteGo)
+    Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp)) {
+        Glass(Modifier.pressScale(src), shape = RoundedCornerShape(22.dp), elevation = 8.dp) {
+            Row(
+                Modifier.clickable(interactionSource = src, indication = androidx.compose.foundation.LocalIndication.current, onClick = tap)
+                    .padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(32.dp).clip(CircleShape).background(if (c.home) VM.Teal else VM.Sky), contentAlignment = Alignment.Center) {
+                    Icon(if (c.home) Icons.Filled.Home else Icons.Filled.Work, null, tint = VM.Night, modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.width(8.dp))
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (c.home) "Home" else "Work", color = VM.Text, style = MaterialTheme.typography.labelLarge)
+                        Text(" · ${Geo.formatDuration(c.seconds)} now", color = VM.Teal, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                    }
+                    val usual = c.usualSeconds
+                    val sub = when {
+                        usual != null && c.seconds > usual * 1.15 -> "usually ${Geo.formatDuration(usual)} · slower than usual"
+                        usual != null -> "usually ${Geo.formatDuration(usual)}"
+                        else -> c.via?.let { "via $it" }
+                    }
+                    sub?.let {
+                        Text(it, color = if (usual != null && c.seconds > usual * 1.15) VM.Amber else VM.TextDim,
+                            style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                Icon(Icons.Filled.Navigation, "Go", tint = VM.Teal, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
 /** Nearest Namma Metro station: how far, and the next train each way, in line colours. */
 @Composable
 private fun NearbyMetroCard(m: NearbyMetroUi, onClick: () -> Unit) {
@@ -838,6 +883,16 @@ private fun PlaceCard(p: Place, state: UiState, actions: MapActions) {
     }
 }
 
+/** "On my way" message with the arrival time, sent with any app (WhatsApp, SMS…). */
+private fun shareEta(ctx: android.content.Context, dest: String, arriveMinute: Int, metersLeft: Double) {
+    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(android.content.Intent.EXTRA_TEXT,
+            "On my way to $dest. Reaching around ${MetroInfo.format(arriveMinute)} (${Geo.formatDistance(metersLeft)} to go).")
+    }
+    runCatching { ctx.startActivity(android.content.Intent.createChooser(send, "Share arrival time")) }
+}
+
 private fun sharePlace(ctx: android.content.Context, p: Place) {
     val url = String.format(java.util.Locale.US, "https://www.openstreetmap.org/?mlat=%.6f&mlon=%.6f#map=17/%.6f/%.6f",
         p.location.lat, p.location.lon, p.location.lat, p.location.lon)
@@ -895,6 +950,10 @@ private fun RouteSheet(state: UiState, actions: MapActions) {
             Spacer(Modifier.height(10.dp))
             TravelModeTabs(state.travelMode, actions)
             Spacer(Modifier.height(10.dp))
+            if (state.travelMode != TravelMode.WALK) {
+                WhenRow(state, actions)
+                Spacer(Modifier.height(8.dp))
+            }
             if (state.travelMode == TravelMode.METRO) {
                 MetroTripContent(state, actions)
                 return@run
@@ -914,8 +973,13 @@ private fun RouteSheet(state: UiState, actions: MapActions) {
                     style = MaterialTheme.typography.displaySmall.copy(brush = VM.Accent),
                 )
                 Spacer(Modifier.width(10.dp))
-                Text(Geo.formatDistance(plan.route.distance), color = VM.TextDim, style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(bottom = 6.dp))
+                Column(Modifier.padding(bottom = 6.dp)) {
+                    val leave = plan.leaveMillis ?: state.clockMillis ?: System.currentTimeMillis()
+                    val arrive = clockText(leave + (plan.route.duration * 1000).toLong(), state.clockMillis)
+                    Text(if (plan.leaveMillis != null) "leave ${clockText(leave, state.clockMillis)} · arrive $arrive" else "arrive $arrive",
+                        color = VM.TextDim, style = MaterialTheme.typography.labelMedium)
+                    Text(Geo.formatDistance(plan.route.distance), color = VM.TextDim, style = MaterialTheme.typography.titleMedium)
+                }
             }
             Text(plan.summary.substringAfter("\n", ""), color = VM.TextDim, style = MaterialTheme.typography.bodySmall)
             plan.traffic?.let { t ->
@@ -924,6 +988,24 @@ private fun RouteSheet(state: UiState, actions: MapActions) {
                     Spacer(Modifier.width(4.dp))
                     Text("${t.label} (estimate, not live)", color = VM.Amber, style = MaterialTheme.typography.labelSmall)
                 }
+            }
+            plan.betterLeave?.takeIf { state.departure?.arriveBy != true }?.let { b ->
+                Row(
+                    Modifier.padding(top = 6.dp).clip(RoundedCornerShape(12.dp)).background(VM.Teal.copy(alpha = 0.16f))
+                        .clickable { actions.onUseBetterLeave(b.leaveMillis) }.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.Schedule, null, tint = VM.Teal, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Leave at ${clockText(b.leaveMillis, state.clockMillis)} to save about ${Geo.formatDuration(b.savedSec)}",
+                        color = VM.Text, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            plan.toll?.let { toll ->
+                Text(
+                    "Uses a toll road: $toll" + if (state.settings.avoidTolls) " (no toll-free option found)" else "",
+                    color = VM.Amber, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp),
+                )
             }
             if (state.plans.size > 1) {
                 Spacer(Modifier.height(10.dp))
@@ -952,7 +1034,12 @@ private fun RouteSheet(state: UiState, actions: MapActions) {
                 }
             }
             Spacer(Modifier.height(8.dp))
-            SmallAction(Icons.Filled.Restaurant, "Food near ${plan.destinationName.take(28)}", VM.Amber) { actions.onShowEats(null) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SmallAction(Icons.Filled.Restaurant, "Food near ${plan.destinationName.take(20)}", VM.Amber) { actions.onShowEats(null) }
+                SmallAction(Icons.Filled.LocalParking, "Parking", VM.Sky) {
+                    actions.onShowNearby(com.vimaps.app.data.NearbyCategory.PARKING, null)
+                }
+            }
             Spacer(Modifier.height(8.dp))
             RideRow(plan, state.selectedPlace)
             Spacer(Modifier.height(14.dp))
@@ -1029,7 +1116,8 @@ private fun MetroTripContent(state: UiState, actions: MapActions) {
         Text("≈ " + Geo.formatDuration(trip.minutes * 60), style = MaterialTheme.typography.displaySmall.copy(brush = VM.Accent))
         Spacer(Modifier.width(10.dp))
         Column(Modifier.padding(bottom = 6.dp)) {
-            trip.arriveMinute?.let { Text("arrive ≈ ${MetroInfo.format(it)}", color = VM.TextDim, style = MaterialTheme.typography.labelMedium) }
+            if (state.departure != null) trip.departMinute?.let { Text("leave ≈ ${MetroInfo.format(it % (24 * 60))}", color = VM.TextDim, style = MaterialTheme.typography.labelMedium) }
+            trip.arriveMinute?.let { Text("arrive ≈ ${MetroInfo.format(it % (24 * 60))}", color = VM.TextDim, style = MaterialTheme.typography.labelMedium) }
             trip.fare?.let { f -> Text("₹$f token · ₹${trip.cardFare} card (approx.)", color = VM.TextDim, style = MaterialTheme.typography.labelMedium) }
         }
     }
@@ -1041,7 +1129,7 @@ private fun MetroTripContent(state: UiState, actions: MapActions) {
     trip.warnings.forEach { w ->
         Spacer(Modifier.height(6.dp))
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(VM.Amber.copy(alpha = 0.2f)).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Warning, null, tint = VM.Amber, modifier = Modifier.size(16.dp))
+            Icon(if (w.contains("rush", true)) Icons.Filled.Groups else Icons.Filled.Warning, null, tint = VM.Amber, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(8.dp))
             Text(w, color = VM.Text, style = MaterialTheme.typography.bodySmall)
         }
@@ -1069,7 +1157,7 @@ private fun MetroTripContent(state: UiState, actions: MapActions) {
         Modifier.heightIn(max = if (state.stepsExpanded) 430.dp else 300.dp),
         state = listState, verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 4.dp),
     ) {
-        itemsIndexed(trip.legs) { i, leg -> TripLegCard(leg, i == state.selectedLeg) { actions.onTripLegTap(i) } }
+        itemsIndexed(trip.legs) { i, leg -> TripLegCard(leg, i == state.selectedLeg, state.departure?.takeIf { !it.arriveBy }?.millis ?: state.clockMillis ?: System.currentTimeMillis()) { actions.onTripLegTap(i) } }
         item {
             Text(
                 if (trip.timetabled) "Train times are from BMRCL's published timetable (community bmrcl-gtfs feed), not live: trains can run a few minutes off. Walks and buses are estimates; fares from BMRCL's slabs. Map data © OpenStreetMap contributors."
@@ -1088,7 +1176,7 @@ private fun legColor(leg: TripLeg): Color = when (leg.kind) {
 }
 
 @Composable
-private fun TripLegCard(leg: TripLeg, selected: Boolean, onClick: () -> Unit) {
+private fun TripLegCard(leg: TripLeg, selected: Boolean, atMillis: Long, onClick: () -> Unit) {
     val c = legColor(leg)
     val shape = RoundedCornerShape(18.dp)
     Row(
@@ -1116,7 +1204,7 @@ private fun TripLegCard(leg: TripLeg, selected: Boolean, onClick: () -> Unit) {
             Text(leg.title, color = VM.Text, style = MaterialTheme.typography.titleSmall)
             Text(leg.detail, color = VM.TextDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp))
             if (leg.kind == TripLegKind.RIDE && leg.stopNames.size > 2) StopList(leg, c)
-            if (leg.autoWorthIt) AutoOption(leg)
+            if (leg.autoWorthIt) AutoOption(leg, atMillis)
         }
         Spacer(Modifier.width(8.dp))
         Text("${kotlin.math.ceil(leg.minutes).toInt()} min", color = VM.TextDim, style = MaterialTheme.typography.labelMedium)
@@ -1125,12 +1213,13 @@ private fun TripLegCard(leg: TripLeg, selected: Boolean, onClick: () -> Unit) {
 
 /** For a long walk to or from the metro (or an auto leg): the fare, and Uber/Rapido with the drop filled in. */
 @Composable
-private fun AutoOption(leg: TripLeg) {
+private fun AutoOption(leg: TripLeg, atMillis: Long) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val hour = java.time.LocalTime.now(java.time.ZoneId.of("Asia/Kolkata")).hour
+    val hour = com.vimaps.app.routing.istTime(atMillis).hour
     val (lo, hi) = com.vimaps.app.routing.AutoFare.range(leg.distance, hour)
     val night = com.vimaps.app.routing.AutoFare.isNight(hour)
-    val mins = kotlin.math.ceil(com.vimaps.app.routing.AutoFare.minutes(leg.distance)).toInt()
+    val mins = kotlin.math.ceil(com.vimaps.app.routing.AutoFare.minutes(leg.distance,
+        com.vimaps.app.routing.LegTraffic.factor(leg.from, leg.to, com.vimaps.app.routing.istTime(atMillis)))).toInt()
     Column(Modifier.padding(top = 8.dp)) {
         Text(
             (if (leg.kind == TripLegKind.WALK) "Or take an auto: " else "Auto: ") + "about ₹$lo–$hi · ~$mins min" + (if (night) " · night fare" else ""),
@@ -1198,6 +1287,11 @@ private fun RouteOptions(state: UiState, actions: MapActions) {
             ) { Text(pref.label, color = if (on) VM.Night else VM.TextDim, style = MaterialTheme.typography.labelSmall) }
         }
     }
+    Spacer(Modifier.height(6.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        ToggleChip("Avoid tolls", state.settings.avoidTolls, actions::onToggleAvoidTolls)
+        ToggleChip("Fewer jams", state.settings.avoidJams, actions::onToggleAvoidJams)
+    }
     Spacer(Modifier.height(8.dp))
     val fastest = state.plans.minOf { it.route.duration }
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1224,7 +1318,98 @@ private fun RouteOptionCard(p: RoutePlan, selected: Boolean, fastest: Boolean, o
         )
         val via = p.route.steps.filter { it.distance > 600 }.maxByOrNull { it.distance }?.roadLabel
         if (via != null) Text("via $via", color = VM.TextFaint, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (p.toll != null) Text("₹ Toll road", color = VM.Amber, style = MaterialTheme.typography.labelSmall, maxLines = 1)
     }
+}
+
+@Composable
+private fun ToggleChip(label: String, on: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(14.dp))
+            .background(if (on) VM.Teal.copy(alpha = 0.28f) else VM.GlassLight)
+            .border(1.dp, if (on) VM.Teal else Color.Transparent, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (on) { Icon(Icons.Filled.Check, null, tint = VM.Teal, modifier = Modifier.size(13.dp)); Spacer(Modifier.width(4.dp)) }
+        Text(label, color = if (on) VM.Text else VM.TextDim, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+/** "6:46 pm", or "tomorrow 8:15 am" for another day. */
+internal fun clockText(millis: Long, nowMillis: Long? = null): String {
+    val t = MetroInfo.clock(millis)
+    val day = java.time.Instant.ofEpochMilli(millis).atZone(com.vimaps.app.routing.IST_ZONE).toLocalDate()
+    val today = java.time.Instant.ofEpochMilli(nowMillis ?: System.currentTimeMillis()).atZone(com.vimaps.app.routing.IST_ZONE).toLocalDate()
+    val prefix = when (day) { today -> ""; today.plusDays(1) -> "tomorrow "; else -> day.dayOfWeek.name.lowercase().replaceFirstChar { it.uppercase() }.take(3) + " " }
+    return prefix + MetroInfo.format(t.minuteOfDay)
+}
+
+/** Leave now, or pick "Leave at" / "Arrive by" a time: traffic estimates use that time. */
+@Composable
+private fun WhenRow(state: UiState, actions: MapActions) {
+    var open by remember { mutableStateOf(false) }
+    val d = state.departure
+    val label = when {
+        d == null -> "Leave now"
+        d.arriveBy -> "Arrive by ${clockText(d.millis, state.clockMillis)}"
+        else -> "Leave at ${clockText(d.millis, state.clockMillis)}"
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            Modifier.clip(RoundedCornerShape(14.dp)).background(if (d != null) VM.Teal.copy(alpha = 0.25f) else VM.GlassLight)
+                .clickable { open = true }.padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.Schedule, null, tint = VM.Teal, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(label, color = VM.Text, style = MaterialTheme.typography.labelMedium)
+            Icon(Icons.Filled.ExpandMore, null, tint = VM.TextDim, modifier = Modifier.size(16.dp))
+        }
+        if (d != null) Text("Now", color = VM.TextDim, style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { actions.onDeparture(null) }.padding(horizontal = 8.dp, vertical = 6.dp))
+    }
+    if (open) DepartureDialog(d, onDismiss = { open = false }) { actions.onDeparture(it); open = false }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun DepartureDialog(current: Departure?, onDismiss: () -> Unit, onPick: (Departure) -> Unit) {
+    val start = current?.millis ?: (System.currentTimeMillis() + 30 * 60_000L)
+    val at = java.time.Instant.ofEpochMilli(start).atZone(com.vimaps.app.routing.IST_ZONE)
+    var arriveBy by remember { mutableStateOf(current?.arriveBy ?: false) }
+    val picker = androidx.compose.material3.rememberTimePickerState(at.hour, at.minute, is24Hour = false)
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = VM.Night,
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = {
+                val now = java.time.ZonedDateTime.now(com.vimaps.app.routing.IST_ZONE)
+                var t = now.withHour(picker.hour).withMinute(picker.minute).withSecond(0).withNano(0)
+                // A time already gone means tomorrow.
+                if (t.isBefore(now.minusMinutes(5))) t = t.plusDays(1)
+                onPick(Departure(t.toInstant().toEpochMilli(), arriveBy))
+            }) { Text("Done", color = VM.Teal) }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel", color = VM.TextDim) } },
+        text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(VM.GlassLight).padding(3.dp)) {
+                    listOf(false to "Leave at", true to "Arrive by").forEach { (v, l) ->
+                        Box(
+                            Modifier.weight(1f).clip(RoundedCornerShape(13.dp)).then(if (arriveBy == v) Modifier.background(VM.Accent) else Modifier)
+                                .clickable { arriveBy = v }.padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) { Text(l, color = if (arriveBy == v) VM.Night else VM.TextDim, style = MaterialTheme.typography.labelLarge) }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                androidx.compose.material3.TimePicker(picker)
+                Text("Drive times use typical traffic for that time; metro uses the timetable.", color = VM.TextFaint,
+                    style = MaterialTheme.typography.labelSmall)
+            }
+        },
+    )
 }
 
 @Composable
@@ -1371,7 +1556,7 @@ private fun NavBanner(state: UiState) {
         if (state.plan?.walking != true && (nav.speedLimit != null || nav.speedKmh != null || nav.cameraIn != null)) {
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                SpeedSign(nav.speedLimit, nav.speedKmh)
+                SpeedSign(nav.speedLimit, nav.speedKmh, nav.overLimit)
                 nav.cameraIn?.let {
                     Spacer(Modifier.width(8.dp))
                     Pill("📷 SPEED CAMERA IN ${Geo.formatDistance(it).uppercase()}", Brush.linearGradient(listOf(Color(0xF2C0392B), Color(0xF2802020))), Color.White)
@@ -1395,6 +1580,10 @@ private fun NavBottom(state: UiState, actions: MapActions) {
     val nav = state.nav ?: return
     // Learns from your actual pace (EtaEstimator); the plan's time until there's enough to go on.
     val remainingTime = nav.remainingSec ?: (plan.route.duration * (nav.remaining / plan.route.distance.coerceAtLeast(1.0)))
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    // Slim trip bar below: time left, arrival time and distance, then Exit.
+    val now = state.clockMillis ?: System.currentTimeMillis()
+    val arrive = MetroInfo.clock(now + (remainingTime * 1000).toLong()).minuteOfDay
     Column {
     Row(Modifier.padding(start = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!state.following) {
@@ -1419,10 +1608,36 @@ private fun NavBottom(state: UiState, actions: MapActions) {
                 }
             }
         }
+        Glass(shape = RoundedCornerShape(22.dp), elevation = 6.dp) {
+            Row(
+                Modifier.clickable { shareEta(ctx, plan.destinationName, arrive, nav.remaining) }.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Share, null, tint = VM.Teal, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Share ETA", color = VM.Text, style = MaterialTheme.typography.labelLarge)
+            }
+        }
     }
-    // Slim trip bar: time left, arrival time and distance, then Exit.
-    val now = state.clockMillis ?: System.currentTimeMillis()
-    val arrive = MetroInfo.clock(now + (remainingTime * 1000).toLong()).minuteOfDay
+    state.parking?.let { pk ->
+        Spacer(Modifier.height(8.dp))
+        Glass(Modifier.padding(horizontal = 14.dp), shape = RoundedCornerShape(22.dp), elevation = 6.dp) {
+            Row(
+                Modifier.clickable { actions.onParkHere(pk) }.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(22.dp).clip(RoundedCornerShape(5.dp)).background(Color(0xFF2F6BFF)), contentAlignment = Alignment.Center) {
+                    Text("P", color = Color.White, fontWeight = FontWeight.Black, fontSize = 14.sp)
+                }
+                Spacer(Modifier.width(8.dp))
+                Text("${pk.name.ifBlank { "Parking" }} · ${Geo.formatDistance(pk.distance)} from destination",
+                    color = VM.Text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false))
+                Spacer(Modifier.width(8.dp))
+                Text("Go", color = VM.Teal, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
     Glass(Modifier.padding(horizontal = 12.dp, vertical = 10.dp).fillMaxWidth(), brush = VM.SheetBrush, shape = RoundedCornerShape(26.dp)) {
         Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1531,7 +1746,7 @@ internal fun onColour(bg: Color): Color = if (bg.luminance() > 0.6f) Color(0xFF1
 
 /** Road sign with the posted limit, plus your GPS speed (red when you're over the limit). */
 @Composable
-private fun SpeedSign(limit: Int?, speed: Int?) {
+private fun SpeedSign(limit: Int?, speed: Int?, overLimit: Boolean = false) {
     Glass(shape = RoundedCornerShape(20.dp), elevation = 8.dp) {
         Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
             if (limit != null) {
@@ -1541,9 +1756,14 @@ private fun SpeedSign(limit: Int?, speed: Int?) {
             }
             if (speed != null) {
                 val over = limit != null && speed > limit + 3
-                Column(Modifier.padding(horizontal = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("$speed", color = if (over) Color(0xFFFF6B6B) else VM.Text, fontWeight = FontWeight.Black, fontSize = 20.sp)
-                    Text("km/h", color = VM.TextDim, style = MaterialTheme.typography.labelSmall)
+                // Well over the limit (10+ km/h): the whole readout turns red, with a soft beep.
+                Column(
+                    Modifier.padding(start = 6.dp).clip(RoundedCornerShape(14.dp))
+                        .background(if (overLimit) Color(0xFFD32F2F) else Color.Transparent).padding(horizontal = 8.dp, vertical = 2.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("$speed", color = if (overLimit) Color.White else if (over) Color(0xFFFF6B6B) else VM.Text, fontWeight = FontWeight.Black, fontSize = 20.sp)
+                    Text(if (overLimit) "SLOW DOWN" else "km/h", color = if (overLimit) Color.White else VM.TextDim, style = MaterialTheme.typography.labelSmall)
                 }
             }
         }

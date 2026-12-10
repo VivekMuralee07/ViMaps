@@ -52,6 +52,22 @@ data class NavUi(
     val remainingSec: Double? = null,
     /** Pace against the plan: above 1 = slower than expected (traffic). */
     val pace: Double = 1.0,
+    /** More than 10 km/h over the posted limit. */
+    val overLimit: Boolean = false,
+)
+
+/** "Leave at" or "Arrive by" a time, instead of leaving now. */
+data class Departure(val millis: Long, val arriveBy: Boolean)
+
+/** Home screen card: the drive to Home or Work from where you are. */
+data class CommuteUi(
+    val home: Boolean,
+    val place: Place,
+    /** With typical traffic for now. */
+    val seconds: Double,
+    /** Your usual time for this trip, from your trip history (null until you've driven it twice). */
+    val usualSeconds: Double? = null,
+    val via: String? = null,
 )
 
 /** Progress while following a metro/bus trip. */
@@ -181,6 +197,11 @@ data class UiState(
     /** Wikipedia photo and summary for the open place. */
     val placeInfo: PlaceInfo? = null,
     val nearbyMetro: NearbyMetroUi? = null,
+    /** Chosen departure or arrival time for directions (null = leave now). */
+    val departure: Departure? = null,
+    val commute: CommuteUi? = null,
+    /** Parking near the destination, offered as you get close. */
+    val parking: com.vimaps.app.data.Eatery? = null,
 ) {
     /** What the From field shows: the chosen start, your GPS position, or the fallback start. */
     val originLabel: String
@@ -234,6 +255,15 @@ interface MapActions {
     // Route options
     fun onSelectAlternative(index: Int) {}
     fun onRoutePreference(pref: RoutePreference) {}
+    fun onToggleAvoidTolls() {}
+    fun onToggleAvoidJams() {}
+    /** Leave now (null), or leave at / arrive by a time. */
+    fun onDeparture(d: Departure?) {}
+    /** Leave at the suggested quieter time. */
+    fun onUseBetterLeave(millis: Long) = onDeparture(Departure(millis, arriveBy = false))
+    fun onCommuteGo() {}
+    /** While navigating: go to this car park near the destination instead. */
+    fun onParkHere(e: com.vimaps.app.data.Eatery) {}
 
     // Saved places
     fun onToggleFavorite(place: Place) {}

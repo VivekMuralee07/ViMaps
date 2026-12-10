@@ -93,6 +93,16 @@ data class RoutePlan(
     val note: String? = null,
     /** Typical traffic already added to [route]'s times (null: none worth mentioning). */
     val traffic: TrafficInfo? = null,
+    /** The router's empty-road route, before traffic: to re-time it for another departure. */
+    val base: Route? = null,
+    /** Planned departure (null: now). With "arrive by", worked out from the arrival time. */
+    val leaveMillis: Long? = null,
+    /** Name of the toll road this route uses, if any. */
+    val toll: String? = null,
+    /** Metres through the city's well-known jam spots. */
+    val jamMeters: Double = 0.0,
+    /** A departure soon that would save a fair bit of time. */
+    val betterLeave: LeaveTime.Better? = null,
 )
 
 /** Metres of the route that run on top of flyovers. */
@@ -101,16 +111,28 @@ val RoutePlan.flyoverCount: Int get() = flyovers.count { it.onRoute }
 
 /** Picks which alternative to show first for a preference. */
 object RouteChoice {
-    fun preferred(plans: List<RoutePlan>, pref: com.vimaps.app.data.RoutePreference): Int {
+    /** Jam spots are avoided only by routes costing at most this much more time. */
+    const val JAM_DETOUR_SEC = 300.0
+
+    fun preferred(plans: List<RoutePlan>, pref: com.vimaps.app.data.RoutePreference, avoidTolls: Boolean = false, avoidJams: Boolean = false): Int {
         if (plans.isEmpty()) return 0
-        val fastest = plans.minOf { it.route.duration }
+        // Avoid tolls: only toll-free options, if there are any.
+        var ok = plans.indices.filter { !avoidTolls || plans[it].toll == null }.ifEmpty { plans.indices.toList() }
+        // Fewer jams: options within 5 minutes of the quickest, then the one through the fewest jam spots.
+        if (avoidJams) {
+            val quick = ok.minOf { plans[it].route.duration }
+            val near = ok.filter { plans[it].route.duration <= quick + JAM_DETOUR_SEC }
+            val least = near.minOf { plans[it].jamMeters }
+            if (least < near.maxOf { plans[it].jamMeters } - 200) ok = near.filter { plans[it].jamMeters <= least + 200 }
+        }
+        val fastest = ok.minOf { plans[it].route.duration }
         val idx = when (pref) {
-            com.vimaps.app.data.RoutePreference.FASTEST -> plans.indices.minByOrNull { plans[it].route.duration }
+            com.vimaps.app.data.RoutePreference.FASTEST -> ok.minByOrNull { plans[it].route.duration }
             // Only consider alternatives that cost at most 25% extra time, so a preference never picks a silly detour.
-            com.vimaps.app.data.RoutePreference.MORE_FLYOVERS -> plans.indices
+            com.vimaps.app.data.RoutePreference.MORE_FLYOVERS -> ok
                 .filter { plans[it].route.duration <= fastest * 1.25 }
                 .maxWithOrNull(compareBy<Int> { plans[it].flyoverMeters }.thenByDescending { plans[it].route.duration })
-            com.vimaps.app.data.RoutePreference.FEWER_FLYOVERS -> plans.indices
+            com.vimaps.app.data.RoutePreference.FEWER_FLYOVERS -> ok
                 .filter { plans[it].route.duration <= fastest * 1.25 }
                 .minWithOrNull(compareBy<Int> { plans[it].flyoverMeters }.thenBy { plans[it].route.duration })
         }

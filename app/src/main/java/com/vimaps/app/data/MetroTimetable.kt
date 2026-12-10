@@ -121,6 +121,18 @@ class MetroTimetable private constructor(
         return best?.let { b -> b.copy(laterTrain = departures.any { it > b.departSec }) }
     }
 
+    /** The last departure today from [from] that reaches [to] (seconds after midnight), or null. */
+    fun lastDeparture(from: Int, to: Int, date: LocalDate): Int? {
+        val toPos = byStation[to].orEmpty()
+        var last: Int? = null
+        for ((p, pos, shift) in active(from, date)) {
+            if (toPos.none { (pi, tp) -> patterns[pi] === p && tp > pos }) continue
+            val dep = (p.runs.lastOrNull() ?: continue) + p.offsets[pos] + shift
+            if (last == null || dep > last) last = dep
+        }
+        return last
+    }
+
     companion object {
         const val DAY = 86_400
         val IST: ZoneId = ZoneId.of("Asia/Kolkata")

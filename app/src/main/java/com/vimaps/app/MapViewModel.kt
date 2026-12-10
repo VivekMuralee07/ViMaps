@@ -163,8 +163,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         }
         // Background navigation: GPS fixes and the notification's Stop button.
         viewModelScope.launch {
-            NavSession.locations.collect { onLocation(LatLon(it.latitude, it.longitude), if (it.hasSpeed()) it.speed * 3.6 else null,
-                if (it.hasAccuracy()) it.accuracy.toDouble() else null, if (it.hasBearing()) it.bearing.toDouble() else null) }
+            NavSession.locations.collect { raw ->
+                val it = smooth(raw) ?: return@collect
+                onLocation(LatLon(it.latitude, it.longitude), if (it.hasSpeed()) it.speed * 3.6 else null,
+                    if (it.hasAccuracy()) it.accuracy.toDouble() else null, if (it.hasBearing()) it.bearing.toDouble() else null)
+            }
         }
         viewModelScope.launch { NavSession.stopRequests.collect { if (navigator != null || metroNavigator != null) onStopNavigation() } }
         // Quiet check on launch, at most every 12 hours.
@@ -189,6 +192,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     override fun onCleared() {
         NavigationService.stop(getApplication())
         voice.shutdown()
+        tone?.release()
         super.onCleared()
     }
 
@@ -628,9 +632,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
                         if (k != null && k.isNotEmpty() && k.first().duration <= pl.first().duration + 180) k else pl
                     }
                     val stitched = FlyoverDetector.stitch(tiles)
+                    // Fastest first once traffic is added: a route through Silk Board can look quickest on empty roads.
                     routes.map { route -> buildPlan(originPlace, dest, route, FlyoverDetector.classify(route, stitched, "map tiles")) }
+                        .sortedBy { it.route.duration }
                 }
-                val pick = RouteChoice.preferred(plans, _state.value.settings.routePreference)
+                val pick = pickPlan(plans)
                 val plan = plans[pick]
                 _state.update {
                     it.copy(routing = false, plans = plans, planIndex = pick, plan = plan, selectedGuidance = null,
@@ -649,14 +655,33 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         }
     }
 
-    /** [traffic]: null to add the typical traffic for now; else the route already has it (this info). */
+    private fun pickPlan(plans: List<RoutePlan>): Int {
+        val st = _state.value.settings
+        return RouteChoice.preferred(plans, st.routePreference, st.avoidTolls, st.avoidJams)
+    }
+
+    /**
+     * [raw]: the router's empty-road route. Typical traffic is added for the chosen departure
+     * (now, "leave at", or worked back from "arrive by"). [already]: a plan for the same route
+     * whose times to keep (only the flyovers changed).
+     */
     private fun buildPlan(originPlace: Place, dest: Place, raw: com.vimaps.app.routing.Route, found: List<com.vimaps.app.routing.Flyover>,
-        already: Pair<com.vimaps.app.routing.Route, com.vimaps.app.routing.TrafficInfo?>? = null): RoutePlan {
-        val (route, traffic) = already ?: withTraffic(raw)
+        already: RoutePlan? = null): RoutePlan {
+        val dep = _state.value.departure
+        val leave = already?.leaveMillis ?: when {
+            dep == null -> null
+            dep.arriveBy -> com.vimaps.app.routing.LeaveTime.leaveFor(raw, dep.millis, calibration::factor)
+            else -> dep.millis
+        }
+        val (route, traffic) = already?.let { it.route to it.traffic } ?: withTraffic(raw, leave)
         val flyovers = FlyoverDetector.fromStepNames(route, found)
         val guidance = narrator.narrate(route, flyovers, originPlace.name, dest.name)
+        val better = if (already != null) already.betterLeave
+            else if (dep?.arriveBy == true) null
+            else com.vimaps.app.routing.LeaveTime.better(raw, leave ?: System.currentTimeMillis(), calibration::factor)
         return RoutePlan(originPlace.location, originPlace.name, dest.location, dest.name, route, flyovers, guidance, narrator.summary(route, flyovers),
-            traffic = traffic)
+            traffic = traffic, base = raw, leaveMillis = leave, toll = com.vimaps.app.routing.Tolls.onRoute(raw),
+            jamMeters = com.vimaps.app.routing.JamSpots.meters(raw), betterLeave = better)
     }
 
     private var flyoverJob: Job? = null
@@ -673,7 +698,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
                 plans.map { p ->
                     async {
                         val f = runCatching { detector.detectWithOverpass(p.route, timeoutSec = 15, rounds = 1) }.getOrNull()
-                        if (f == null) p else buildPlan(originPlace, dest, p.route, f, already = p.route to p.traffic)
+                        if (f == null) p else buildPlan(originPlace, dest, p.base ?: p.route, f, already = p)
                     }
                 }.awaitAll()
             }
@@ -757,9 +782,14 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
 
     override fun onStartNavigation() {
         if (_state.value.travelMode == TravelMode.METRO) return startMetroNavigation()
-        val plan = _state.value.plan ?: return
+        val planned = _state.value.plan ?: return
         val resumed = navigator != null
-        if (!resumed) { driveStart = System.currentTimeMillis(); driveMeters = 0.0; driveMax = 0; driveLast = null; cameraWarned = -1.0 }
+        // Planned for another time: going now, so use now's traffic.
+        val plan = planned.base?.takeIf { !resumed && planned.leaveMillis != null }?.let { b ->
+            val (r, t) = withTraffic(b)
+            planned.copy(route = r, traffic = t, leaveMillis = null, betterLeave = null).also { p -> _state.update { it.copy(plan = p) } }
+        } ?: planned
+        if (!resumed) { driveStart = System.currentTimeMillis(); driveMeters = 0.0; driveMax = 0; driveLast = null; cameraWarned = -1.0; parkingLookedUp = false }
         navigator = Navigator(plan)
         lastProgress = null
         eta = com.vimaps.app.routing.EtaEstimator(plan.route)
@@ -777,7 +807,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         send(MapCommand.StopFlyThrough)
         // Only the chosen route is drawn while driving.
         send(MapCommand.ShowRoute(plan, emptyList(), fit = false))
-        _state.update { it.copy(sheet = Sheet.NAVIGATING, flyThroughAt = null, stepsExpanded = false, following = true, arrivedAt = null,
+        _state.update { it.copy(sheet = Sheet.NAVIGATING, flyThroughAt = null, stepsExpanded = false, following = true, arrivedAt = null, parking = null,
             nav = NavUi(0, plan.guidance.firstOrNull()?.legDistance ?: 0.0, plan.route.distance, false, false)) }
         send(MapCommand.Follow(true, walking))
         plan.guidance.firstOrNull()?.let { NavSession.instruction.value = it.title to it.detail }
@@ -800,7 +830,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         restoreModeAfterNav()
         NavigationService.stop(getApplication())
         send(MapCommand.Follow(false))
-        _state.update { it.copy(sheet = Sheet.ROUTE, nav = null, following = true) }
+        _state.update { it.copy(sheet = Sheet.ROUTE, nav = null, following = true, parking = null) }
         val s = _state.value
         s.plan?.let { send(MapCommand.ShowRoute(it, s.plans - it)) }
     }
@@ -829,6 +859,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         if (heading != null && (speedKmh ?: 0.0) > 8) fixHeading = heading
         fixSpeedKmh = speedKmh
         _state.update { it.copy(myLocation = p) }
+        if (navigator == null && metroNavigator == null && _state.value.sheet == Sheet.NONE) refreshCommute(p)
         // First fix, or moved a fair way: update the nearest metro station.
         if (navigator == null && metroNavigator == null && (nearbyMetroAt == null || Geo.distance(nearbyMetroAt!!, p) > 300)) {
             nearbyMetroAt = p; refreshNearbyMetro()
@@ -851,11 +882,15 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         if (!offRoute && pr.remaining < 30) return arrive(plan)
         val extras = _state.value.extras.takeIf { !plan.walking }
         val cam = extras?.nextCamera(pr.travelled)?.let { it - pr.travelled }?.takeIf { it < 800 }
+        val limit = extras?.speedLimitAt(pr.travelled)
+        if (speedAlert.update(speedKmh?.toInt(), limit, now)) beep()
+        lookForParking(plan, pr.remaining)
         _state.update {
             it.copy(nav = NavUi(
                 pr.nextIndex, pr.distanceToNext, pr.remaining, pr.onFlyover, offRoute,
-                speedLimit = extras?.speedLimitAt(pr.travelled),
+                speedLimit = limit,
                 speedKmh = speedKmh?.toInt(),
+                overLimit = speedAlert.isOver(speedKmh?.toInt(), limit),
                 cameraIn = cam,
                 poisAhead = com.vimaps.app.routing.PoiKind.entries.mapNotNull { k -> extras?.next(k, pr.travelled)?.let { k to it.along - pr.travelled } },
                 remainingSec = left, pace = eta?.pace ?: 1.0,
@@ -903,8 +938,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     /** Map mode to go back to after a drive that switched to Night colours at dusk. */
     private var modeBeforeNav: MapMode? = null
 
-    private fun withTraffic(r: com.vimaps.app.routing.Route): Pair<com.vimaps.app.routing.Route, com.vimaps.app.routing.TrafficInfo?> {
-        val t = com.vimaps.app.routing.Traffic.now()
+    /** [r] with typical traffic leaving at [millis] (null: now) and your own correction for that hour. */
+    private fun withTraffic(r: com.vimaps.app.routing.Route, millis: Long? = null): Pair<com.vimaps.app.routing.Route, com.vimaps.app.routing.TrafficInfo?> {
+        val t = millis?.let { com.vimaps.app.routing.istTime(it) } ?: com.vimaps.app.routing.Traffic.now()
         return com.vimaps.app.routing.Traffic.apply(r, t, calibration.factor(t.hour))
     }
 
@@ -1018,7 +1054,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
                         val t = withContext(Dispatchers.Main) { bridgesFromTiles?.invoke().orEmpty() }
                         val fly = FlyoverDetector.fromStepNames(route, detector.detectFromTiles(route, t))
                         RoutePlan(here, "Your location", dest, destName, route, fly, narrator.narrate(route, fly, "your location", destName),
-                            narrator.summary(route, fly), traffic = traffic)
+                            narrator.summary(route, fly), traffic = traffic, toll = com.vimaps.app.routing.Tolls.onRoute(route))
                     }
                 }
                 if (navigator == null) return@launch // navigation was stopped meanwhile
@@ -1060,7 +1096,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         NavigationService.stop(getApplication())
         send(MapCommand.Follow(false))
         speak("You have arrived at ${plan.destinationName}")
-        _state.update { it.copy(nav = null, arrivedAt = plan.destinationName, following = true) }
+        _state.update { it.copy(nav = null, arrivedAt = plan.destinationName, following = true, parking = null) }
     }
 
     private fun recordDrive(arrived: Boolean) {
@@ -1183,8 +1219,105 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
 
     override fun onRoutePreference(pref: RoutePreference) {
         updateSettings { it.copy(routePreference = pref) }
+        repick()
+    }
+
+    override fun onToggleAvoidTolls() {
+        updateSettings { it.copy(avoidTolls = !it.avoidTolls) }
+        repick()
+    }
+
+    override fun onToggleAvoidJams() {
+        updateSettings { it.copy(avoidJams = !it.avoidJams) }
+        repick()
+    }
+
+    private fun repick() {
         val s = _state.value
-        if (s.plans.size > 1 && s.sheet == Sheet.ROUTE) onSelectAlternative(RouteChoice.preferred(s.plans, pref))
+        if (s.plans.size > 1 && s.sheet == Sheet.ROUTE) onSelectAlternative(pickPlan(s.plans))
+    }
+
+    override fun onDeparture(d: com.vimaps.app.ui.Departure?) {
+        _state.update { it.copy(departure = d) }
+        if (_state.value.sheet == Sheet.ROUTE && _state.value.selectedPlace != null) onDirections()
+    }
+
+    override fun onCommuteGo() {
+        val c = _state.value.commute ?: return
+        onGoSaved(c.home)
+    }
+
+    override fun onParkHere(e: com.vimaps.app.data.Eatery) {
+        val here = _state.value.myLocation ?: return
+        if (navigator == null) return
+        val name = e.name.ifBlank { "Parking" }
+        _state.update { it.copy(selectedPlace = Place(name, "Parking", e.location, Place.Category.CUSTOM), parking = null) }
+        reroute(here, "Going to $name")
+    }
+
+    private var commuteAt = 0L
+
+    /** Home screen card: how long the drive Home (or to Work, when you're home) takes right now. */
+    private fun refreshCommute(here: LatLon) {
+        val now = System.currentTimeMillis()
+        if (now - commuteAt < 10 * 60_000L) return
+        val saved = _state.value.saved
+        val home = saved.home; val work = saved.work
+        val target = when {
+            home != null && Geo.distance(here, home.location) > 1_000 -> true to home
+            work != null && Geo.distance(here, work.location) > 1_000 -> false to work
+            else -> null
+        } ?: return _state.update { it.copy(commute = null) }
+        commuteAt = now
+        viewModelScope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { osrm.route(here, target.second.location) }.getOrNull() } ?: return@launch
+            val (timed, _) = withTraffic(r)
+            val usual = com.vimaps.app.routing.UsualTime.seconds(_state.value.history, if (target.first) "Home" else "Work")
+            val via = r.steps.filter { it.distance > 600 }.maxByOrNull { it.distance }?.roadLabel
+            _state.update { it.copy(commute = com.vimaps.app.ui.CommuteUi(target.first, target.second, timed.duration, usual, via)) }
+        }
+    }
+
+    private val positionFilter = com.vimaps.app.routing.PositionFilter()
+
+    /**
+     * Steadier GPS for the arrow and navigation (see [com.vimaps.app.routing.PositionFilter]);
+     * null to skip a fix that jumped implausibly far.
+     */
+    fun smooth(loc: android.location.Location): android.location.Location? {
+        val f = positionFilter.update(com.vimaps.app.routing.PositionFilter.Fix(
+            LatLon(loc.latitude, loc.longitude), if (loc.hasAccuracy()) loc.accuracy.toDouble() else 20.0,
+            if (loc.hasSpeed()) loc.speed.toDouble() else null, if (loc.hasBearing()) loc.bearing.toDouble() else null, loc.time)) ?: return null
+        return android.location.Location(loc).apply {
+            latitude = f.at.lat; longitude = f.at.lon
+            if (loc.hasAccuracy()) accuracy = f.accuracy.toFloat()
+            // Nearly stopped with no trusted heading: drop GPS's noisy one so the arrow doesn't spin.
+            if (f.bearing != null) bearing = f.bearing.toFloat() else if (loc.hasBearing() && loc.speed < 2f) @Suppress("DEPRECATION") removeBearing()
+        }
+    }
+
+    private val speedAlert = com.vimaps.app.routing.SpeedAlert()
+    private var tone: android.media.ToneGenerator? = null
+
+    private fun beep() {
+        runCatching {
+            val t = tone ?: android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 70).also { tone = it }
+            t.startTone(android.media.ToneGenerator.TONE_PROP_BEEP2, 250)
+        }
+    }
+
+    private var parkingLookedUp = false
+
+    /** Getting close: look for parking within about 600 m of the destination, once per drive. */
+    private fun lookForParking(plan: RoutePlan, remaining: Double) {
+        if (parkingLookedUp || plan.walking || remaining > 1_500) return
+        parkingLookedUp = true
+        viewModelScope.launch {
+            val found = withContext(Dispatchers.IO) {
+                runCatching { poiTiles.find(plan.destination, 600, com.vimaps.app.data.NearbyCategory.PARKING) }.getOrNull()
+            }?.minByOrNull { it.distance } ?: return@launch
+            if (navigator != null && _state.value.plan?.destination == plan.destination) _state.update { it.copy(parking = found) }
+        }
     }
 
     // -------------------------------------------------------- saved places
@@ -1285,10 +1418,21 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         tripJob?.cancel()
         tripJob = viewModelScope.launch {
             val lines = if (withBuses) buses else emptyList()
+            val dep = _state.value.departure
+            var at = dep?.millis ?: System.currentTimeMillis()
             val raw = withContext(Dispatchers.Default) {
-                runCatching { MetroRouter(net, lines).plan(from.location, from.name, to.location, to.name, System.currentTimeMillis()) }.getOrNull()
+                runCatching {
+                    val router = MetroRouter(net, lines)
+                    var t = router.plan(from.location, from.name, to.location, to.name, at)
+                    // Arrive by: work back from the arrival time (twice, as waits and traffic depend on it).
+                    if (dep?.arriveBy == true) repeat(2) {
+                        at = dep.millis - ((t?.minutes ?: 0.0) * 60_000).toLong()
+                        t = router.plan(from.location, from.name, to.location, to.name, at)
+                    }
+                    t
+                }.getOrNull()
             }
-            val trip = raw?.let { timetabled(it) }
+            val trip = raw?.let { timetabled(it, at) }
             loadAlerts()
             _state.update {
                 it.copy(trip = trip, selectedLeg = null,
@@ -1296,7 +1440,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
             }
             if (_state.value.travelMode == TravelMode.METRO && _state.value.sheet == Sheet.ROUTE) send(MapCommand.ShowTrip(trip))
             // Then swap the straight-line walks for real footpaths.
-            val better = raw?.let { withContext(Dispatchers.IO) { runCatching { refiner.refine(it) }.getOrNull() } }?.let { timetabled(it) } ?: return@launch
+            val better = raw?.let { withContext(Dispatchers.IO) { runCatching { refiner.refine(it) }.getOrNull() } }?.let { timetabled(it, at) } ?: return@launch
             if (_state.value.trip !== trip) return@launch
             _state.update { it.copy(trip = better) }
             if (_state.value.travelMode == TravelMode.METRO && _state.value.sheet == Sheet.ROUTE) send(MapCommand.ShowTrip(better))
@@ -1304,9 +1448,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     }
 
     /** Puts scheduled trains on the metro rides, if the timetable is loaded. */
-    private fun timetabled(trip: com.vimaps.app.routing.MetroTrip): com.vimaps.app.routing.MetroTrip {
+    private fun timetabled(trip: com.vimaps.app.routing.MetroTrip, millis: Long = System.currentTimeMillis()): com.vimaps.app.routing.MetroTrip {
         val tt = timetable ?: return trip
-        val (date, sec) = com.vimaps.app.data.MetroTimetableRepository.today()
+        val (date, sec) = com.vimaps.app.data.MetroTimetableRepository.today(millis)
         return runCatching { com.vimaps.app.routing.TimetableTrip.apply(trip, tt, date, sec) }.getOrDefault(trip)
     }
 

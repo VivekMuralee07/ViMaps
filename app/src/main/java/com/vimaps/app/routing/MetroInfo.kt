@@ -25,6 +25,27 @@ object MetroInfo {
 
     fun isRunning(c: Clock): Boolean = c.minuteOfDay in (if (c.sunday) FIRST_SUNDAY else FIRST_WEEKDAY) until LAST
 
+    /**
+     * Minutes to change lines at a station (walk between platforms not included): Majestic
+     * (Nadaprabhu Kempegowda) has the lines on two levels and big crowds, so it takes longer.
+     */
+    fun interchangeMinutes(station: String): Double = when {
+        station.contains("Majestic", true) || station.contains("Kempegowda", true) -> 6.0
+        station.contains("Rashtreeya Vidyalaya", true) || station.contains("RV Road", true) || station.contains("R.V. Road", true) -> 4.0
+        else -> 3.0
+    }
+
+    /** A note when trains are usually packed at [c] (weekday rush hours), else null. */
+    fun crowding(c: Clock): String? {
+        val m = c.minuteOfDay
+        if (c.sunday) return null
+        return when (m) {
+            in 8 * 60 until 10 * 60 + 30 -> "Rush hour: trains are usually packed now, especially through Majestic and MG Road. You may have to let one go."
+            in 17 * 60 + 30 until 20 * 60 + 30 -> "Evening rush: trains are usually packed now, especially through Majestic. You may have to let one go."
+            else -> null
+        }
+    }
+
     /** Typical minutes between trains on [lineName] at [c]. */
     fun headway(lineName: String, c: Clock): Double {
         val m = c.minuteOfDay

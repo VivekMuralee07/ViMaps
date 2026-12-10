@@ -83,7 +83,8 @@ private fun MapHost(vm: MapViewModel, state: com.vimaps.app.ui.UiState) {
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         if (granted.values.any { it }) {
             controller?.enableLocationPuck()
-            tracker.start { loc ->
+            tracker.start { raw ->
+                val loc = vm.smooth(raw) ?: return@start
                 vm.onLocation(LatLon(loc.latitude, loc.longitude), if (loc.hasSpeed()) loc.speed * 3.6 else null,
                     if (loc.hasAccuracy()) loc.accuracy.toDouble() else null, if (loc.hasBearing()) loc.bearing.toDouble() else null)
                 controller?.updateUserLocation(vm.displayLocation(loc), following, if (loc.hasSpeed()) loc.speed * 3.6 else null)

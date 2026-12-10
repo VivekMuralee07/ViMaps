@@ -27,6 +27,10 @@ data class Settings(
     val routePreference: RoutePreference = RoutePreference.FASTEST,
     /** Include BMTC buses (from OpenStreetMap) in Metro directions. */
     val includeBuses: Boolean = true,
+    /** Prefer route options without a toll road. */
+    val avoidTolls: Boolean = false,
+    /** Prefer options through fewer of the city's jam spots, if they cost at most 5 min more. */
+    val avoidJams: Boolean = false,
 )
 
 /** A finished drive, for the trip history. */
@@ -58,6 +62,8 @@ class SavedStore(private val prefs: SharedPreferences) {
         showMetro = prefs.getBoolean("showMetro", true),
         routePreference = runCatching { RoutePreference.valueOf(prefs.getString("routePref", null)!!) }.getOrDefault(RoutePreference.FASTEST),
         includeBuses = prefs.getBoolean("includeBuses", true),
+        avoidTolls = prefs.getBoolean("avoidTolls", false),
+        avoidJams = prefs.getBoolean("avoidJams", false),
     )
 
     fun loadHistory(): List<TripRecord> = runCatching { decodeHistory(prefs.getString(KEY_HISTORY, null)) }.getOrDefault(emptyList())
@@ -70,6 +76,8 @@ class SavedStore(private val prefs: SharedPreferences) {
         .putBoolean("showMetro", s.showMetro)
         .putString("routePref", s.routePreference.name)
         .putBoolean("includeBuses", s.includeBuses)
+        .putBoolean("avoidTolls", s.avoidTolls)
+        .putBoolean("avoidJams", s.avoidJams)
         .apply()
 
     companion object {
