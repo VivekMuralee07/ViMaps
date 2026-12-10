@@ -218,22 +218,22 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         val labelsAbove = style.layers.firstOrNull { it is SymbolLayer }?.id
 
         val glow = LineLayer(L_ROUTE_GLOW, SRC_ROUTE).withProperties(
-            lineColor("#2EE6C5"), lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(10, 10f), Expression.stop(18, 34f))),
+            lineColor("#2EE6C5"), lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(10, 10f), Expression.stop(18, 22f))),
             lineBlur(14f), lineOpacity(0.45f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
         )
         val casing = LineLayer(L_ROUTE_CASING, SRC_ROUTE).withProperties(
-            lineColor("#06172B"), lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(10, 6f), Expression.stop(18, 20f))),
+            lineColor("#06172B"), lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(10, 6f), Expression.stop(18, 15f))),
             lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND), lineOpacity(0.85f),
         )
         // Already-driven part of the route while navigating: thin and faded.
         val routeDone = LineLayer(L_ROUTE_DONE, SRC_ROUTE_DONE).withProperties(
             lineColor("#8A94A8"), lineOpacity(0.55f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
-            lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(10, 2.5f), Expression.stop(18, 8f))),
+            lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(10, 2.5f), Expression.stop(18, 6.5f))),
         )
-        val arrowWidth = Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(14, 4f), Expression.stop(18, 13f))
+        val arrowWidth = Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(14, 4f), Expression.stop(18, 10f))
         val maneuverCasing = LineLayer(L_MANEUVER_CASING, SRC_MANEUVER).withProperties(
             lineColor("#0B3D33"), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
-            lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(14, 7f), Expression.stop(18, 19f))),
+            lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(14, 7f), Expression.stop(18, 15f))),
         ).also { it.minZoom = 14f }
         val maneuverLine = LineLayer(L_MANEUVER, SRC_MANEUVER).withProperties(
             lineColor("#FFFFFF"), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND), lineWidth(arrowWidth),
@@ -244,7 +244,7 @@ class MapController(private val context: Context, val map: MapLibreMap) {
             iconSize(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(14, 0.35f), Expression.stop(18, 1.1f))),
         ).also { it.minZoom = 14f }
         val line = LineLayer(L_ROUTE, SRC_ROUTE).withProperties(
-            lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(10, 3.5f), Expression.stop(18, 13f))),
+            lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(10, 3.5f), Expression.stop(18, 10f))),
             lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
             lineGradient(
                 Expression.interpolate(
@@ -1026,21 +1026,51 @@ class MapController(private val context: Context, val map: MapLibreMap) {
     /** Walking: a closer, less steep follow camera than driving. */
     var walking = false
 
-    fun updateUserLocation(location: Location, follow: Boolean) {
+    private var trackZoom = 0.0
+
+    /**
+     * Moves your arrow and, while following, the camera: heading-up, your arrow in the lower part
+     * of the screen so more of the road ahead shows, closer in at low speed and further out on
+     * fast roads (eased, so it doesn't pump in and out at every speed change).
+     */
+    fun updateUserLocation(location: Location, follow: Boolean, speedKmh: Double? = null) {
         val lc = map.locationComponent
         if (!lc.isLocationComponentActivated) enableLocationPuck()
         if (!lc.isLocationComponentActivated) return
         lc.forceLocationUpdate(location)
         if (follow) {
-            lc.renderMode = RenderMode.GPS
-            lc.cameraMode = CameraMode.TRACKING_GPS
-            if (walking) { lc.zoomWhileTracking(18.2); lc.tiltWhileTracking(50.0) } else { lc.zoomWhileTracking(17.2); lc.tiltWhileTracking(62.0) }
+            if (lc.renderMode != RenderMode.GPS) lc.renderMode = RenderMode.GPS
+            if (lc.cameraMode != CameraMode.TRACKING_GPS) { lc.cameraMode = CameraMode.TRACKING_GPS; trackZoom = 0.0 }
+            val v = speedKmh ?: 0.0
+            val zoom = when {
+                walking -> 18.2
+                v < 15 -> 17.6
+                v < 40 -> 17.1
+                v < 70 -> 16.6
+                else -> 16.1
+            }
+            if (kotlin.math.abs(zoom - trackZoom) > 0.2) {
+                trackZoom = zoom
+                lc.zoomWhileTracking(zoom, 1200)
+                lc.tiltWhileTracking(if (walking) 50.0 else 58.0, 1200)
+                // Push the arrow down to about two thirds of the way down the map.
+                val h = map.height.toDouble().takeIf { it > 0 } ?: (context.resources.displayMetrics.heightPixels.toDouble())
+                lc.paddingWhileTracking(doubleArrayOf(0.0, h * 0.38, 0.0, 0.0), 1200)
+            }
         }
+    }
+
+    /** Start following straight away from the last position, not at the next GPS fix. */
+    fun followNow() {
+        val lc = map.locationComponent
+        if (!lc.isLocationComponentActivated) return
+        lc.lastKnownLocation?.let { updateUserLocation(it, true, if (it.hasSpeed()) it.speed * 3.6 else null) }
     }
 
     fun stopFollowing() {
         val lc = map.locationComponent
         if (lc.isLocationComponentActivated) { lc.cameraMode = CameraMode.NONE; lc.renderMode = RenderMode.COMPASS }
+        trackZoom = 0.0
     }
 
     /**

@@ -613,7 +613,13 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
                 // in the background (see refineFlyovers) instead of holding the route back.
                 val tiles = bridgesFromTiles?.invoke().orEmpty()
                 val plans = withContext(Dispatchers.Default) {
-                    val routes = withContext(Dispatchers.IO) { osrm.routes(originPlace.location, dest.location) }
+                    // Starting from where you are while moving: begin in the direction you're going, so
+                    // the route doesn't start with a U-turn or on the road beside yours.
+                    val heading = fixHeading.takeIf { originPlace.name == "Your location" && (fixSpeedKmh ?: 0.0) > 8 }
+                    val routes = withContext(Dispatchers.IO) {
+                        heading?.let { h -> runCatching { osrm.routes(originPlace.location, dest.location, heading = h) }.getOrNull() }
+                            ?: osrm.routes(originPlace.location, dest.location)
+                    }
                     val stitched = FlyoverDetector.stitch(tiles)
                     routes.map { route -> buildPlan(originPlace, dest, route, FlyoverDetector.classify(route, stitched, "map tiles")) }
                 }
@@ -748,6 +754,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         val resumed = navigator != null
         if (!resumed) { driveStart = System.currentTimeMillis(); driveMeters = 0.0; driveMax = 0; driveLast = null; cameraWarned = -1.0 }
         navigator = Navigator(plan)
+        lastProgress = null
+        roadMatcher.clear(); roadCheck.reset(); matchJob?.cancel()
         val walking = plan.walking
         offRouteDetector = com.vimaps.app.routing.OffRouteDetector(walking)
         send(MapCommand.StopFlyThrough)
@@ -781,9 +789,16 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
 
     /** The user moved the map by hand: during navigation, stop following until Re-centre. */
     fun onMapGesture() {
-        if (_state.value.sheet == Sheet.NAVIGATING && _state.value.following) {
+        if (_state.value.sheet != Sheet.NAVIGATING) return
+        if (_state.value.following) {
             _state.update { it.copy(following = false) }
             send(MapCommand.Follow(false))
+        }
+        // Like other nav apps: follow again by itself 8 s after you stop touching the map.
+        recentreJob?.cancel()
+        recentreJob = viewModelScope.launch {
+            delay(8_000)
+            if (_state.value.sheet == Sheet.NAVIGATING && !_state.value.following) onRecenter()
         }
     }
 
@@ -793,6 +808,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         val prev = _state.value.myLocation
         if (prev != null && now - lastFixAt < 400 && Geo.distance(prev, p) < 3) return
         lastFixAt = now
+        if (heading != null && (speedKmh ?: 0.0) > 8) fixHeading = heading
+        fixSpeedKmh = speedKmh
         _state.update { it.copy(myLocation = p) }
         // First fix, or moved a fair way: update the nearest metro station.
         if (navigator == null && metroNavigator == null && (nearbyMetroAt == null || Geo.distance(nearbyMetroAt!!, p) > 300)) {
@@ -806,6 +823,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         driveLast = p
         speedKmh?.let { driveMax = maxOf(driveMax, it.toInt()) }
         val pr = nav.update(p)
+        lastProgress = pr
+        if (!plan.walking) checkRoad(nav, p, speedKmh, accuracy, heading, now)
         val offRoute = !rerouting && offRouteDetector.update(pr.offRouteBy, accuracy, heading, pr.routeBearing, speedKmh, now) &&
             now - lastRerouteAt > 12_000
         if (offRoute) lastHeading = heading
@@ -846,6 +865,54 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     private val ARROW_KINDS = setOf(com.vimaps.app.routing.GuidanceKind.TURN, com.vimaps.app.routing.GuidanceKind.KEEP,
         com.vimaps.app.routing.GuidanceKind.ROUNDABOUT, com.vimaps.app.routing.GuidanceKind.RAMP, com.vimaps.app.routing.GuidanceKind.MERGE)
     private var lastHeading: Double? = null
+    // Which road am I really on? (see RoadMatcher)
+    private val roadMatcher = com.vimaps.app.routing.RoadMatcher()
+    private val roadCheck = com.vimaps.app.routing.RoadMatcher.Check()
+    private var matchJob: Job? = null
+    private var lastMatchAt = 0L
+    private var lastProgress: com.vimaps.app.routing.Navigator.Progress? = null
+    /** Latest GPS heading and speed, so a route started while moving begins in the direction you're going. */
+    private var fixHeading: Double? = null
+    private var fixSpeedKmh: Double? = null
+    private var recentreJob: Job? = null
+
+    /**
+     * Where to draw your arrow: on the route line while you're on it (GPS wobbles by 5–20 m,
+     * which made the arrow drift onto the next lane or building), your raw position otherwise.
+     */
+    fun displayLocation(loc: android.location.Location): android.location.Location {
+        val pr = lastProgress ?: return loc
+        val plan = _state.value.plan ?: return loc
+        if (navigator == null || rerouting || roadCheck.offRoad) return loc
+        val limit = if (plan.walking) 12.0 else (if (loc.hasAccuracy()) loc.accuracy.toDouble() else 15.0).coerceIn(15.0, 30.0)
+        val at = pr.snapped ?: return loc
+        if (pr.offRouteBy > limit) return loc
+        return android.location.Location(loc).apply {
+            latitude = at.lat; longitude = at.lon
+            val rb = pr.routeBearing
+            if (rb != null && (!loc.hasBearing() || loc.speed < 2f ||
+                    com.vimaps.app.routing.OffRouteDetector.angleBetween(loc.bearing.toDouble(), rb) < 60)) bearing = rb.toFloat()
+        }
+    }
+
+    /** While driving: every 5 s, check the road you're on against the route (map matching). */
+    private fun checkRoad(nav: Navigator, p: LatLon, speedKmh: Double?, accuracy: Double?, heading: Double?, now: Long) {
+        roadMatcher.add(com.vimaps.app.routing.RoadMatcher.Fix(p, now, accuracy, heading))
+        if (rerouting || now - lastMatchAt < 5_000 || matchJob?.isActive == true || (speedKmh ?: 0.0) < 5) return
+        val pts = roadMatcher.sample() ?: return
+        lastMatchAt = now
+        matchJob = viewModelScope.launch {
+            val m = withContext(Dispatchers.IO) { runCatching { roadMatcher.match(pts) }.getOrNull() }
+            if (navigator !== nav || rerouting) return@launch
+            val d = m?.let { nav.distanceNear(it.at) } ?: 0.0
+            if (roadCheck.verdict(m, d) && System.currentTimeMillis() - lastRerouteAt > 12_000) {
+                // Head the new route the way you're actually moving.
+                lastHeading = Geo.bearing(pts[pts.size - 2].at, pts.last().at)
+                val road = m!!.name.takeIf { it.isNotBlank() }
+                reroute(m.at, if (road != null) "You're on $road. Recalculating." else "Recalculating")
+            }
+        }
+    }
     private var offRouteDetector = com.vimaps.app.routing.OffRouteDetector(walking = false)
 
     /**
@@ -853,14 +920,15 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
      * Skips alternatives and the slow Overpass flyover lookup (flyovers come from the map tiles),
      * so the new route usually appears within a couple of seconds.
      */
-    private fun reroute(here: LatLon) {
+    private fun reroute(here: LatLon, say: String = "Recalculating") {
         val s = _state.value
         val old = s.plan ?: return
         val dest = s.selectedPlace?.location ?: old.destination
         val destName = s.selectedPlace?.name ?: old.destinationName
         rerouting = true
         lastRerouteAt = System.currentTimeMillis()
-        speak("Recalculating")
+        roadMatcher.clear(); roadCheck.reset(); matchJob?.cancel()
+        speak(say)
         _state.update { it.copy(rerouting = true) }
         viewModelScope.launch {
             try {

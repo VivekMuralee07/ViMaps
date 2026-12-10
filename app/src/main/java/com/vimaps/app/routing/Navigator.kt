@@ -18,7 +18,16 @@ class Navigator(private val plan: RoutePlan) {
         val speak: String?,
         /** Direction of travel along the route at the snapped point, degrees from north. */
         val routeBearing: Double? = null,
+        /** The nearest point on the route: where the arrow is drawn while you're on it. */
+        val snapped: LatLon? = null,
     )
+
+    /** Metres from [p] to the route near where you are now (not to a later part that passes close by). */
+    fun distanceNear(p: LatLon): Double {
+        val g = plan.route.geometry
+        if (g.size < 2) return 0.0
+        return Geo.snap(p, g, (lastIndex - 10).coerceAtLeast(0), (lastIndex + 60).coerceAtMost(g.size - 1)).distance
+    }
 
     fun update(p: LatLon): Progress {
         val route = plan.route
@@ -55,7 +64,7 @@ class Navigator(private val plan: RoutePlan) {
         val onFly = plan.flyovers.any { it.onRoute && travelled in it.startDistance..it.endDistance }
         val g = route.geometry
         val bearing = if (g.size > 1) { val i = snap.index.coerceAtMost(g.size - 2); Geo.bearing(g[i], g[i + 1]) } else null
-        return Progress(travelled, (route.distance - travelled).coerceAtLeast(0.0), snap.distance, next, dist, onFly, speak, bearing)
+        return Progress(travelled, (route.distance - travelled).coerceAtLeast(0.0), snap.distance, next, dist, onFly, speak, bearing, snap.point)
     }
 
     private fun spokenDistance(m: Double) = when {

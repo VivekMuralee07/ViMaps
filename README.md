@@ -58,6 +58,17 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 - Each step can be tapped to show it on the map. Rides are drawn in the line's colour, walks as dotted lines.
 - Since 1.0.8, metro rides use BMRCL's published timetable (see below). Walks and buses are estimates. The station order comes from OpenStreetMap, downloaded once and cached.
 
+**New in 1.0.21: navigation accuracy**
+- **Knows which road you're really on.** GPS alone can't tell Outer Ring Road from its service road 20 m away, or one cross road from the next. While you drive, ViMaps now checks your last few GPS positions against the road network every 5 seconds, using the OSRM routing server's map matching. If you're on a different road from the route twice in a row, it reroutes from the road you're actually on ("You're on 18th Cross Road. Recalculating."). Before, it could keep telling you to turn onto the road you were already on.
+- **Notices sooner when you take the next street over.** The off-route distance is tighter, about 37 m with normal GPS instead of about 44 m, so taking a parallel cross road (about 60 m away) now triggers a reroute.
+- **Routes start the way you're moving.** Asking for directions while moving now sends your direction of travel, so the route doesn't begin on the road beside yours or with a U-turn.
+- **Steadier arrow.** While you're on the route, your arrow sits on the route line instead of wobbling 5–20 m into buildings or the next road. It shows your raw GPS position again as soon as you leave the route.
+- **Better navigation camera.**
+  - Your arrow sits lower on the screen, so more of the road ahead is visible.
+  - The camera zooms in at low speeds and out on fast roads.
+  - If you touch the map, it follows you again by itself after 8 seconds. Re-centre still works straight away.
+  - The route line is slimmer when zoomed in, so it no longer covers the road beside it.
+
 **New in 1.0.20**
 - **Faster search.** While you type, places whose names match within about 3 km of you (shops, restaurants, offices) appear in a fraction of a second. They come from the map data, before the online search service answers. The search service then adds addresses and places farther away.
 - **Instant details when you tap the map.** A tapped spot shows "Near *road*, *area*" straight away, worked out from the map. The full street address replaces it once the address service answers.
