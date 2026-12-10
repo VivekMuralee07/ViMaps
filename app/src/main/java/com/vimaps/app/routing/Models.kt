@@ -91,6 +91,8 @@ data class RoutePlan(
     val walking: Boolean = false,
     /** Shown on the route sheet, e.g. when the walking time is only an estimate. */
     val note: String? = null,
+    /** Typical traffic already added to [route]'s times (null: none worth mentioning). */
+    val traffic: TrafficInfo? = null,
 )
 
 /** Metres of the route that run on top of flyovers. */

@@ -118,6 +118,7 @@ private fun MapHost(vm: MapViewModel, state: com.vimaps.app.ui.UiState) {
             controller = c
             vm.bridgesFromTiles = { c.bridgesFromTiles() }
             vm.tileSearch = { q -> c.searchLoaded(q) }
+            vm.describeSpot = { p -> c.describeSpot(p) }
             vm.mapCenter = { c.center() }
             c.onUserGesture = { userMoved = true; vm.onMapGesture() }
             map.addOnMapClickListener { p ->
@@ -182,6 +183,14 @@ private fun MapHost(vm: MapViewModel, state: com.vimaps.app.ui.UiState) {
             if (me != null) centredOnMe = true
             c.playIntro(Bengaluru.introStart, me?.let { myCamera(it) } ?: Bengaluru.home)
         }
+    }
+
+    // Battery: frequent GPS and full frame rate only while navigating needs them.
+    val navigatingNow = state.sheet == Sheet.NAVIGATING || state.metroNav != null
+    LaunchedEffect(navigatingNow) {
+        tracker.navigating = navigatingNow
+        val saver = (context.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager)?.isPowerSaveMode == true
+        mapView.setMaximumFps(when { saver -> 24; navigatingNow -> 30; else -> 60 })
     }
 
     // GPS answered after the intro started (or you came back to the app): fly to your location.

@@ -441,10 +441,13 @@ class MapController(private val context: Context, val map: MapLibreMap) {
     fun startOrbit() {
         stopOrbit()
         val startBearing = map.cameraPosition.bearing
-        orbit = ValueAnimator.ofFloat(0f, 360f).apply {
-            duration = 240_000
-            interpolator = LinearInterpolator()
-            repeatCount = ValueAnimator.INFINITE
+        // A slow quarter turn, then the map holds still: an endless orbit kept the phone
+        // redrawing the 3D map at full frame rate while it sat on the home screen.
+        val saver = (context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isPowerSaveMode == true
+        if (saver) return
+        orbit = ValueAnimator.ofFloat(0f, 90f).apply {
+            duration = 60_000
+            interpolator = android.view.animation.DecelerateInterpolator()
             addUpdateListener {
                 val cp = map.cameraPosition
                 map.moveCamera(CameraUpdateFactory.newCameraPosition(
@@ -507,6 +510,46 @@ class MapController(private val context: Context, val map: MapLibreMap) {
         val f = best.third
         val where = (f.geometry() as? Point)?.let { LatLon(it.latitude(), it.longitude()) } ?: tapped
         return com.vimaps.app.data.Place(best.second, describe(f), where, categoryOf(f))
+    }
+
+    /**
+     * An instant "Near 80 Feet Road, Koramangala" for a tapped spot, from the map tiles already on
+     * the phone: the nearest named road (within 150 m) and the nearest neighbourhood name. The
+     * full street address from the search service replaces it when that answers.
+     */
+    fun describeSpot(p: LatLon): String? {
+        val src = map.style?.getSourceAs<VectorSource>("openmaptiles") ?: return null
+        val road = try {
+            src.querySourceFeatures(arrayOf("transportation_name"), null).mapNotNull { f ->
+                val name = featureName(f) ?: return@mapNotNull null
+                val lines = when (val g = f.geometry()) {
+                    is LineString -> listOf(g.coordinates())
+                    is org.maplibre.geojson.MultiLineString -> g.coordinates()
+                    else -> return@mapNotNull null
+                }
+                val d = lines.filter { it.size >= 2 }.minOfOrNull { l ->
+                    // Cheap reject: lines whose box is well away from the tap.
+                    if (l.none { kotlin.math.abs(it.latitude() - p.lat) < 0.004 && kotlin.math.abs(it.longitude() - p.lon) < 0.004 }) Double.MAX_VALUE
+                    else Geo.snap(p, l.map { LatLon(it.latitude(), it.longitude()) }).distance
+                } ?: return@mapNotNull null
+                name to d
+            }.filter { it.second < 150 }.minByOrNull { it.second }?.first
+        } catch (e: Exception) { null }
+        val area = try {
+            src.querySourceFeatures(arrayOf("place"), null).mapNotNull { f ->
+                val cls = runCatching { f.getStringProperty("class") }.getOrNull()
+                if (cls !in setOf("suburb", "neighbourhood", "quarter", "village", "hamlet")) return@mapNotNull null
+                val g = f.geometry() as? Point ?: return@mapNotNull null
+                val name = featureName(f) ?: return@mapNotNull null
+                name to Geo.distance(p, LatLon(g.latitude(), g.longitude()))
+            }.filter { it.second < 2_500 }.minByOrNull { it.second }?.first
+        } catch (e: Exception) { null }
+        return when {
+            road != null && area != null && !road.contains(area) -> "Near $road, $area"
+            road != null -> "Near $road"
+            area != null -> area
+            else -> null
+        }
     }
 
     /** Where the map is looking. */

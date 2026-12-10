@@ -143,7 +143,7 @@ class ScreenshotTest {
         val flyIdx = plan.guidance.indexOfFirst { it.kind == GuidanceKind.FLYOVER_UP }
         shot(
             "4_route_flyover", "route_photo_3d",
-            UiState(showSplash = false, sheet = Sheet.ROUTE, plan = plan, selectedPlace = ecity, origin = silk, selectedGuidance = flyIdx),
+            UiState(showSplash = false, sheet = Sheet.ROUTE, plan = Traffic6pm(plan), selectedPlace = ecity, origin = silk, selectedGuidance = flyIdx),
         )
     }
 
@@ -208,6 +208,24 @@ class ScreenshotTest {
             UiState(showSplash = false, mode = MapMode.CITY_3D, sheet = Sheet.ROUTE, selectedPlace = to, origin = from,
                 travelMode = com.vimaps.app.routing.TravelMode.METRO, trip = trip, selectedLeg = 1,
                 metroAlerts = listOf(com.vimaps.app.data.MetroAlert("a", "Purple Line: trains running 5–10 minutes late due to a technical issue near Trinity.", "", listOf("PURPLE"), emptyList(), null, null))),
+        )
+    }
+
+    /** The plan as it would be planned on a weekday at 6 pm, with the typical-traffic line. */
+    private fun Traffic6pm(plan: RoutePlan): RoutePlan {
+        val (r, info) = com.vimaps.app.routing.Traffic.apply(plan.route, java.time.LocalDateTime.of(2026, 12, 9, 18, 0))
+        return plan.copy(route = r, traffic = info)
+    }
+
+    @Test fun metroWithAuto() {
+        val from = Bengaluru.places.first { it.name == "Manyata Tech Park" }
+        val to = Bengaluru.places.first { it.name == "Vidhana Soudha" }
+        val raw = com.vimaps.app.routing.MetroRouter(TestMetro.network).plan(from.location, from.name, to.location, to.name)!!
+        val trip = com.vimaps.app.routing.TimetableTrip.apply(raw, timetable, java.time.LocalDate.of(2026, 12, 8), 9 * 3600 + 5 * 60)
+        shot(
+            "26_metro_auto", "city_3d",
+            UiState(showSplash = false, mode = MapMode.CITY_3D, sheet = Sheet.ROUTE, selectedPlace = to, origin = from,
+                travelMode = com.vimaps.app.routing.TravelMode.METRO, trip = trip, selectedLeg = 0),
         )
     }
 

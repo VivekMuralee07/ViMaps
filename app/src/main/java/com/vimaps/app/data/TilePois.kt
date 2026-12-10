@@ -29,19 +29,51 @@ class TilePois(
     private val tileJsonUrl: String = "https://tiles.openfreemap.org/planet",
 ) {
     @Volatile private var template: String? = null
+    /** Where the tile address is remembered between launches, so cached tiles work offline. */
+    var templateFile: java.io.File? = null
 
     fun find(centre: LatLon, radius: Int, category: NearbyCategory): List<Eatery> {
         val wanted = category.photonGroups.flatten().toSet()
-        val tiles = tilesAround(centre, radius.toDouble())
-        val tpl = template ?: fetchTemplate().also { template = it }
-        val pool = Executors.newFixedThreadPool(minOf(tiles.size, 6))
-        val bodies = try {
-            tiles.map { (x, y) -> pool.submit<ByteArray> { fetch(tpl.replace("{z}", "$Z").replace("{x}", "$x").replace("{y}", "$y")) } }
-                .map { it.get() }
-        } finally { pool.shutdown() }
         val els = JSONArray()
-        tiles.zip(bodies).forEach { (t, bytes) -> poiElements(bytes, t.first, t.second, wanted, els) }
+        load(tilesAround(centre, radius.toDouble()), offlineOnly = false).forEach { (t, bytes) -> poiElements(bytes, t.first, t.second, wanted, els) }
         return EatsClient.tidy(EatsClient.parse(JSONObject().put("elements", els).toString(), centre)).filter { it.distance <= radius * 1.05 }
+    }
+
+    /**
+     * Search-box results by name from the tiles around [centre] (about 3 km): shops, restaurants,
+     * offices… With [offlineOnly], only tiles already saved on the phone are used (no network).
+     */
+    fun search(query: String, centre: LatLon, offlineOnly: Boolean, limit: Int = 6): List<Place> {
+        val all = load(tilesAround(centre, 2_500.0), offlineOnly).flatMap { (t, bytes) -> pois(bytes, t.first, t.second) }
+        return matchByName(all, query, centre, limit)
+    }
+
+    /** Tiles' bytes, fetched in parallel; a tile that can't be had (offline, not cached) is skipped. */
+    private fun load(tiles: List<Pair<Int, Int>>, offlineOnly: Boolean): List<Pair<Pair<Int, Int>, ByteArray>> {
+        val tpl = template(offlineOnly) ?: throw IOException("Map tiles unavailable")
+        val pool = Executors.newFixedThreadPool(minOf(tiles.size, 6).coerceAtLeast(1))
+        val got = try {
+            tiles.map { (x, y) ->
+                pool.submit<ByteArray?> { fetch(tpl.replace("{z}", "$Z").replace("{x}", "$x").replace("{y}", "$y"), offlineOnly) }
+            }.map { runCatching { it.get() }.getOrNull() }
+        } finally { pool.shutdown() }
+        if (got.all { it == null }) throw IOException("Map tiles unavailable")
+        return tiles.zip(got).mapNotNull { (t, b) -> b?.let { t to it } }
+    }
+
+    /**
+     * The tile URL pattern. It names the current map build, which changes every few weeks, so it
+     * is fetched once per launch; the last one is remembered for use offline.
+     */
+    private fun template(offlineOnly: Boolean): String? {
+        template?.let { return it }
+        val saved = runCatching { templateFile?.takeIf { it.exists() }?.readText()?.trim() }.getOrNull()?.takeIf { it.contains("{z}") }
+        if (offlineOnly) return saved
+        val fresh = runCatching { fetchTemplate() }.getOrNull()
+        val t = fresh ?: saved ?: return null
+        if (fresh != null && fresh != saved) runCatching { templateFile?.writeText(fresh) }
+        if (fresh != null) template = fresh
+        return t
     }
 
     private fun fetchTemplate(): String {
@@ -51,13 +83,22 @@ class TilePois(
         return JSONObject(body).getJSONArray("tiles").getString(0)
     }
 
-    private fun fetch(url: String): ByteArray =
-        http.newCall(Request.Builder().url(url).header("User-Agent", com.vimaps.app.routing.OsrmClient.USER_AGENT).build()).execute().use { r ->
-            if (r.code == 204 || r.code == 404) return ByteArray(0) // empty tile
-            if (!r.isSuccessful) throw IOException("Tile HTTP ${r.code}")
-            val b = r.body?.bytes() ?: ByteArray(0)
-            if (b.size > 2 && b[0] == 0x1f.toByte() && b[1] == 0x8b.toByte()) GZIPInputStream(ByteArrayInputStream(b)).readBytes() else b
+    /** A tile from the network, or from the phone's cache when offline (null if it isn't cached). */
+    private fun fetch(url: String, offlineOnly: Boolean): ByteArray? {
+        fun call(cacheOnly: Boolean): ByteArray? {
+            val req = Request.Builder().url(url).header("User-Agent", com.vimaps.app.routing.OsrmClient.USER_AGENT)
+                .apply { if (cacheOnly) cacheControl(okhttp3.CacheControl.FORCE_CACHE) }.build()
+            return http.newCall(req).execute().use { r ->
+                if (r.code == 504 && cacheOnly) return null // not in the cache
+                if (r.code == 204 || r.code == 404) return ByteArray(0) // empty tile
+                if (!r.isSuccessful) throw IOException("Tile HTTP ${r.code}")
+                val b = r.body?.bytes() ?: ByteArray(0)
+                if (b.size > 2 && b[0] == 0x1f.toByte() && b[1] == 0x8b.toByte()) GZIPInputStream(ByteArrayInputStream(b)).readBytes() else b
+            }
         }
+        if (offlineOnly) return call(cacheOnly = true)
+        return try { call(cacheOnly = false) } catch (e: IOException) { call(cacheOnly = true) }
+    }
 
     companion object {
         const val Z = 14
@@ -66,8 +107,9 @@ class TilePois(
         fun withDiskCache(dir: java.io.File) = TilePois(
             com.vimaps.app.routing.OsrmClient.defaultHttp.newBuilder()
                 .cache(okhttp3.Cache(java.io.File(dir, "poi-tiles"), 60L * 1024 * 1024))
+                .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
                 .callTimeout(15, java.util.concurrent.TimeUnit.SECONDS).build(),
-        )
+        ).also { it.templateFile = java.io.File(dir, "poi-tiles-url.txt") }
 
         /** The zoom-14 tiles that cover a circle of [radius] metres around [c]. */
         fun tilesAround(c: LatLon, radius: Double): List<Pair<Int, Int>> {
@@ -88,22 +130,60 @@ class TilePois(
 
         private val SHOP = setOf("bakery", "confectionery", "pastry", "beverages", "chemist")
 
+        /** One point of interest from a tile. [id] is the OSM id; [type] node/way/relation. */
+        data class RawPoi(val name: String?, val cls: String?, val sub: String, val type: String, val id: Long, val at: LatLon)
+
         /**
          * Adds the tile's POIs whose OSM tag (as "key:value") is in [wanted] to [out], shaped
          * like Overpass elements so [EatsClient.parse] reads them.
          */
         fun poiElements(tile: ByteArray, tx: Int, ty: Int, wanted: Set<String>, out: JSONArray) {
-            val r = Pb(tile)
-            while (r.more()) {
-                val (field, wire) = r.tag()
-                if (field == 3 && wire == 2) {
-                    val layer = Pb(r.bytes())
-                    readLayer(layer, tx, ty, wanted, out)
-                } else r.skip(wire)
+            for (p in pois(tile, tx, ty)) {
+                val key = if (p.sub in SHOP) "shop" else "amenity"
+                if ("$key:${p.sub}" !in wanted && !(p.sub == "hospital" && "healthcare:hospital" in wanted)) continue
+                val t = JSONObject().put(key, p.sub)
+                p.name?.let { t.put("name", it) }
+                out.put(JSONObject().put("type", p.type).put("id", p.id).put("lat", p.at.lat).put("lon", p.at.lon).put("tags", t))
             }
         }
 
-        private fun readLayer(r: Pb, tx: Int, ty: Int, wanted: Set<String>, out: JSONArray) {
+        /** Every POI in a zoom-[Z] tile. */
+        fun pois(tile: ByteArray, tx: Int, ty: Int): List<RawPoi> {
+            val out = ArrayList<RawPoi>()
+            val r = Pb(tile)
+            while (r.more()) {
+                val (field, wire) = r.tag()
+                if (field == 3 && wire == 2) readLayer(Pb(r.bytes()), tx, ty, out) else r.skip(wire)
+            }
+            return out
+        }
+
+        /**
+         * Places whose name matches [query] (word starts first), nearest to [centre] first,
+         * labelled with their type ("Cafe · 450 m").
+         */
+        fun matchByName(all: List<RawPoi>, query: String, centre: LatLon, limit: Int): List<Place> {
+            val q = query.trim().lowercase()
+            if (q.length < 2) return emptyList()
+            return all.mapNotNull { p ->
+                val n = p.name?.lowercase() ?: return@mapNotNull null
+                val score = when {
+                    n.startsWith(q) -> 0
+                    n.split(' ', '-', '.', '(').any { it.startsWith(q) } -> 1
+                    n.contains(q) -> 2
+                    else -> return@mapNotNull null
+                }
+                Triple(score, Geo.distance(centre, p.at), p)
+            }.sortedWith(compareBy({ it.first }, { it.second }))
+                .distinctBy { it.third.name!!.lowercase() + (it.third.at.lat * 1000).toInt() + (it.third.at.lon * 1000).toInt() }
+                .take(limit)
+                .map { (_, d, p) ->
+                    val kind = p.sub.replace('_', ' ').replaceFirstChar { it.uppercase() }
+                    Place(p.name!!, "$kind · ${Geo.formatDistance(d)}", p.at, Place.Category.CUSTOM)
+                }
+        }
+
+        private fun readLayer(r: Pb, tx: Int, ty: Int, out: MutableList<RawPoi>) {
             var name = ""
             val keys = ArrayList<String>()
             val values = ArrayList<Any?>()
@@ -141,16 +221,13 @@ class TilePois(
                 var i = 0
                 while (i + 1 < tags.size) { props[keys[tags[i]]] = values.getOrNull(tags[i + 1]); i += 2 }
                 val sub = props["subclass"] as? String ?: continue
-                val key = if (sub in SHOP) "shop" else "amenity"
-                if ("$key:$sub" !in wanted && !(sub == "hospital" && "healthcare:hospital" in wanted)) continue
                 val px = zig(geom[1]); val py = zig(geom[2])
                 val lon = (tx + px.toDouble() / extent) / n * 360 - 180
                 val lat = Math.toDegrees(atan(sinh(PI * (1 - 2 * (ty + py.toDouble() / extent) / n))))
-                val t = JSONObject().put(key, sub)
-                ((props["name:en"] ?: props["name"] ?: props["name:latin"]) as? String)?.takeIf { it.isNotBlank() }?.let { t.put("name", it) }
+                val label = ((props["name:en"] ?: props["name"] ?: props["name:latin"]) as? String)?.takeIf { it.isNotBlank() }
                 // Planetiler ids are the OSM id × 10 plus 1 (node), 2 (way) or 3 (relation).
                 val type = when (id % 10) { 2L -> "way"; 3L -> "relation"; else -> "node" }
-                out.put(JSONObject().put("type", type).put("id", id / 10).put("lat", lat).put("lon", lon).put("tags", t))
+                out += RawPoi(label, props["class"] as? String, sub, type, id / 10, LatLon(lat, lon))
             }
         }
 

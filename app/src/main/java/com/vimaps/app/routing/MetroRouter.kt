@@ -35,7 +35,30 @@ data class TripLeg(
     val arriveAt: Int? = null,
     /** Where each stop in [stopNames] is, for drawing the stations along a ride. */
     val stopLocations: List<LatLon> = emptyList(),
-)
+) {
+    /** Where this leg ends, by name ("Walk to X" → "X"). */
+    val toName: String get() = title.removePrefix("Walk to ").removePrefix("Take an auto or cab to ").removePrefix("Go to ")
+
+    /** A walk long enough that an auto is worth offering, or a leg that already is an auto. */
+    val autoWorthIt: Boolean get() = kind == TripLegKind.AUTO || (kind == TripLegKind.WALK && distance > AutoFare.OFFER_OVER_M)
+}
+
+/**
+ * Bengaluru auto-rickshaw meter fare (Karnataka 2025 rates: ₹36 for the first 2 km, ₹18 a km
+ * after). Apps and drivers often ask a bit more, so ViMaps shows a range up to about 30% above
+ * the meter.
+ */
+object AutoFare {
+    const val OFFER_OVER_M = 1_200.0
+    fun meter(meters: Double): Int = (36 + 18 * ((meters / 1000.0) - 2).coerceAtLeast(0.0)).toInt()
+    fun range(meters: Double): Pair<Int, Int> {
+        val m = meter(meters)
+        return roundTo10(m) to roundTo10(m * 1.3).coerceAtLeast(roundTo10(m) + 10)
+    }
+    private fun roundTo10(x: Number) = ((x.toDouble() + 5) / 10).toInt() * 10
+    /** Minutes by auto in city traffic (about 18 km/h) plus a few minutes to get one. */
+    fun minutes(meters: Double) = meters / 300.0 + 4
+}
 
 data class MetroTrip(
     val legs: List<TripLeg>,

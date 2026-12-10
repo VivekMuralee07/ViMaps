@@ -89,6 +89,7 @@ import com.vimaps.app.routing.TripLegKind
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.LocalTaxi
+import androidx.compose.material.icons.filled.Traffic
 import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material.icons.filled.SyncAlt
 import androidx.compose.material.icons.filled.DirectionsBus
@@ -891,6 +892,13 @@ private fun RouteSheet(state: UiState, actions: MapActions) {
                     modifier = Modifier.padding(bottom = 6.dp))
             }
             Text(plan.summary.substringAfter("\n", ""), color = VM.TextDim, style = MaterialTheme.typography.bodySmall)
+            plan.traffic?.let { t ->
+                Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Traffic, null, tint = VM.Amber, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("${t.label} (estimate, not live)", color = VM.Amber, style = MaterialTheme.typography.labelSmall)
+                }
+            }
             if (state.plans.size > 1) {
                 Spacer(Modifier.height(10.dp))
                 RouteOptions(state, actions)
@@ -1082,9 +1090,31 @@ private fun TripLegCard(leg: TripLeg, selected: Boolean, onClick: () -> Unit) {
             Text(leg.title, color = VM.Text, style = MaterialTheme.typography.titleSmall)
             Text(leg.detail, color = VM.TextDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp))
             if (leg.kind == TripLegKind.RIDE && leg.stopNames.size > 2) StopList(leg, c)
+            if (leg.autoWorthIt) AutoOption(leg)
         }
         Spacer(Modifier.width(8.dp))
         Text("${kotlin.math.ceil(leg.minutes).toInt()} min", color = VM.TextDim, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+/** For a long walk to or from the metro (or an auto leg): the fare, and Uber/Rapido with the drop filled in. */
+@Composable
+private fun AutoOption(leg: TripLeg) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val (lo, hi) = com.vimaps.app.routing.AutoFare.range(leg.distance)
+    val mins = kotlin.math.ceil(com.vimaps.app.routing.AutoFare.minutes(leg.distance)).toInt()
+    Column(Modifier.padding(top = 8.dp)) {
+        Text(
+            (if (leg.kind == TripLegKind.WALK) "Or take an auto: " else "Auto: ") + "about ₹$lo–$hi · ~$mins min",
+            color = VM.Amber, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val drop = RideEnd(leg.toName, "", leg.to)
+            val pickup = RideEnd("Pickup", "", leg.from)
+            SmallAction(Icons.Filled.LocalTaxi, "Uber", VM.Text) { RideHail.book(ctx, RideApp.UBER, pickup, drop) }
+            SmallAction(Icons.Filled.TwoWheeler, "Rapido", VM.Amber) { RideHail.book(ctx, RideApp.RAPIDO, pickup, drop) }
+        }
     }
 }
 
