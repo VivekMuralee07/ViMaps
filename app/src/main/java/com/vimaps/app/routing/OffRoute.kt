@@ -15,8 +15,10 @@ class OffRouteDetector(private val walking: Boolean) {
 
     /** Distance from the route beyond which a fix counts as off route. */
     fun threshold(accuracy: Double?): Double {
-        val base = if (walking) 25.0 else 35.0
-        return base + ((accuracy ?: 15.0).coerceIn(0.0, 50.0) * 0.6)
+        // Parallel cross roads are ~60 m apart: stay under that with typical (10–20 m) accuracy.
+        // Closer parallel roads (service roads) are caught by map matching (RoadMatcher).
+        val base = if (walking) 25.0 else 30.0
+        return base + ((accuracy ?: 15.0).coerceIn(0.0, 50.0) * 0.5)
     }
 
     /**

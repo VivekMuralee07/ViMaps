@@ -86,7 +86,7 @@ private fun MapHost(vm: MapViewModel, state: com.vimaps.app.ui.UiState) {
             tracker.start { loc ->
                 vm.onLocation(LatLon(loc.latitude, loc.longitude), if (loc.hasSpeed()) loc.speed * 3.6 else null,
                     if (loc.hasAccuracy()) loc.accuracy.toDouble() else null, if (loc.hasBearing()) loc.bearing.toDouble() else null)
-                controller?.updateUserLocation(loc, following)
+                controller?.updateUserLocation(vm.displayLocation(loc), following, if (loc.hasSpeed()) loc.speed * 3.6 else null)
             }
         }
     }
@@ -220,7 +220,7 @@ private fun MapHost(vm: MapViewModel, state: com.vimaps.app.ui.UiState) {
                 MapCommand.StartFlyThrough -> c.playFlyThrough(vm::onFlyThroughProgress, vm::onFlyThroughEnded)
                 MapCommand.StopFlyThrough -> c.stopFlyThrough()
                 is MapCommand.Pitch -> c.setPitch(cmd.pitch)
-                is MapCommand.Follow -> { following = cmd.on; c.walking = cmd.walking; if (!cmd.on) c.stopFollowing() }
+                is MapCommand.Follow -> { following = cmd.on; c.walking = cmd.walking; if (cmd.on) c.followNow() else c.stopFollowing() }
             }
         }
     }
