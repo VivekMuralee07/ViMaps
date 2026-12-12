@@ -33,6 +33,8 @@ object NavSession {
     val instruction = MutableStateFlow<Pair<String, String>?>(null)
     /** "Stop" tapped in the notification. */
     val stopRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    /** True while ViMaps is navigating (drive, walk or metro). */
+    val active = MutableStateFlow(false)
 }
 
 /**
@@ -112,10 +114,12 @@ class NavigationService : Service() {
         private const val ACTION_STOP = "com.vimaps.app.nav.STOP"
 
         fun start(context: Context) {
+            NavSession.active.value = true
             runCatching { ContextCompat.startForegroundService(context, Intent(context, NavigationService::class.java)) }
         }
 
         fun stop(context: Context) {
+            NavSession.active.value = false
             context.stopService(Intent(context, NavigationService::class.java))
             NavSession.instruction.value = null
         }

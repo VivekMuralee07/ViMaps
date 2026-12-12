@@ -58,10 +58,16 @@ It is built on [MapLibre Native](https://github.com/maplibre/maplibre-native) an
 - Each step can be tapped to show it on the map. Rides are drawn in the line's colour, walks as dotted lines.
 - Since 1.0.8, metro rides use BMRCL's published timetable (see below). Walks and buses are estimates. The station order comes from OpenStreetMap, downloaded once and cached.
 
+**New in 1.0.25: learns from all your drives**
+- **Learn from all my drives** (Settings → Learning, off by default). ViMaps notices when you're driving, even without directions, and learns how fast each road really goes for you, the same way it learns during navigation. Idle, it uses only occasional low-power location; once you're clearly in a vehicle (over about 18 km/h, or 500 m in 2 minutes) it uses GPS every second until 8 minutes after you last moved faster than 9 km/h. After the drive, the GPS trace is matched to roads with the OSRM routing server (in pieces of about 1.5 km, as the free server takes at most 10 points per request), then each stretch is timed from your fixes.
+- **What's skipped:** walks and slow rides (under 10 km/h on average), trips under 1.5 km or 3 minutes, metro rides (trips that stop only at metro stations), stretches the router can't match confidently, and long stops. While ViMaps is navigating, navigation does the learning.
+- **Costs:** a quiet "Learning your roads" notification is always shown while it's on (Android requires one), and GPS during drives uses battery. Drives wait on the phone until there's internet. Nothing is uploaded except the GPS points sent to the routing server for matching, the same server ViMaps uses for directions.
+- **Limits:** Android only lets ViMaps start this while the app is open. After the phone restarts, or if Android stops the service, open ViMaps once to resume. Tap Stop in the notification to turn it off.
+
 **New in 1.0.24: learns your roads**
 - **Your own speeds, road by road.** While you navigate a drive, ViMaps notes how long each short stretch of road actually took, separately for the weekday morning rush (7–11), daytime, the weekday evening rush (4–9 pm) and night. Once you've driven a stretch twice in that part of the day, routes over it are timed from your drives instead of the city-wide traffic guess; the route sheet says how much ("6.4 km timed from your drives"). The first and last 100 m of a drive and long stops (over 4 minutes without moving on) aren't counted. It works on any route the router gives, including the commute card.
 - **Your usual way.** After a drive, the parts where you left the suggested route and rejoined it later (at least 300 m, and not just out and back to the same spot, like a fuel stop) are remembered. Once you've taken the same way twice, and more often than you've passed it up, ViMaps asks the router for a route along it on trips where it fits and shows it as "★ Your usual way". It's chosen for you if it costs at most 5 minutes (or 15%) more than the fastest. The "My usual roads" chip turns this off. If you stop taking a way, it's dropped.
-- **All on the phone.** Nothing is uploaded. "Forget learnt roads" in the trip history clears road speeds, usual ways and the hour-by-hour traffic tuning.
+- **All on the phone.** Your learnt data is never uploaded. "Forget learnt roads" in the trip history clears road speeds, usual ways and the hour-by-hour traffic tuning.
 
 Only navigated drives teach it (not drives without directions, walks or metro trips). Not yet tested on a phone.
 

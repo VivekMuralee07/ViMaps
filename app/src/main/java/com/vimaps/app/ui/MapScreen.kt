@@ -1941,6 +1941,16 @@ private fun AboutSheet(state: UiState, actions: MapActions) {
             }
 
             Spacer(Modifier.height(12.dp))
+            SettingsCard(Icons.Filled.Route, VM.Sky, "Learning") {
+            SettingRow(
+                "Learn from all my drives",
+                "Notices drives even without directions and learns how fast each road really goes for you. " +
+                    "Uses GPS while you drive and shows a quiet notification. Stays on this phone." +
+                    if (state.learntStretches > 0) " ${state.learntStretches} road stretches learnt so far." else "",
+                state.settings.learnAllDrives, actions::onToggleLearnAllDrives,
+            )
+            }
+            Spacer(Modifier.height(12.dp))
             SettingsCard(Icons.Filled.Layers, VM.Teal, "Map") {
             SettingRow("Night 3D after sunset", "Switches the map to Night 3D at sunset and back at sunrise", state.settings.autoNight) {
                 actions.onAutoNight(!state.settings.autoNight)
