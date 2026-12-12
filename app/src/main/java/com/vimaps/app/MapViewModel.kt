@@ -645,7 +645,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
                 if (_state.value.travelMode == TravelMode.WALK) return@launch // switched to Walk while this was loading
                 if (_state.value.travelMode == TravelMode.DRIVE || navigator != null) send(MapCommand.ShowRoute(plan, plans - plan))
                 loadExtras(plan)
-                refineFlyovers(plans, originPlace, dest)
+                refineFlyovers(addUsualWay(plans, originPlace, dest), originPlace, dest)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 // The metro option doesn't need the road router; only complain in Drive mode.
@@ -657,7 +657,99 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
 
     private fun pickPlan(plans: List<RoutePlan>): Int {
         val st = _state.value.settings
-        return RouteChoice.preferred(plans, st.routePreference, st.avoidTolls, st.avoidJams)
+        return RouteChoice.preferred(plans, st.routePreference, st.avoidTolls, st.avoidJams, st.preferUsual)
+    }
+
+    // ------------------------------------------------------- learning from your drives
+
+    private val roadSpeeds by lazy { com.vimaps.app.routing.RoadSpeeds(java.io.File(getApplication<Application>().filesDir, "road-speeds.json")) }
+    private val habits by lazy { com.vimaps.app.routing.RouteHabits(java.io.File(getApplication<Application>().filesDir, "route-habits.json")) }
+    /** Where you actually drove (points about 25 m apart), the route first suggested, and the routes followed. */
+    private val driveTrack = ArrayList<LatLon>()
+    private var drivePlanned: com.vimaps.app.routing.Route? = null
+    private val drivePlans = ArrayList<com.vimaps.app.routing.Route>()
+    /** Progress along the route being followed, over time: becomes road-by-road speeds. */
+    private val speedSamples = ArrayList<com.vimaps.app.routing.RoadSpeeds.Sample>()
+    private var samplesRoute: com.vimaps.app.routing.Route? = null
+    private var samplesStart = 0L
+
+    private fun flushSpeeds() {
+        val r = samplesRoute ?: return
+        val s = speedSamples.toList()
+        val start = samplesStart
+        samplesRoute = null; speedSamples.clear()
+        if (r.edgeDurations.isEmpty() || s.size < 2) return
+        viewModelScope.launch(Dispatchers.IO) { runCatching { roadSpeeds.record(r, s, com.vimaps.app.routing.istTime(start)) } }
+    }
+
+    private fun learnWhileDriving(plan: RoutePlan, pr: com.vimaps.app.routing.Navigator.Progress, p: LatLon, now: Long, offRoute: Boolean) {
+        if (plan.walking) return
+        if (driveTrack.isEmpty() || Geo.distance(driveTrack.last(), p) >= 25) { if (driveTrack.size < 6_000) driveTrack += p }
+        if (samplesRoute !== plan.route) {
+            flushSpeeds()
+            samplesRoute = plan.route; samplesStart = now
+            if (drivePlans.none { it === plan.route }) drivePlans += plan.route
+        }
+        if (!offRoute && pr.offRouteBy < 30) speedSamples += com.vimaps.app.routing.RoadSpeeds.Sample(pr.travelled, now)
+    }
+
+    private fun learnFromDrive(arrived: Boolean) {
+        flushSpeeds()
+        val planned = drivePlanned
+        val track = driveTrack.toList()
+        val routes = drivePlans.toList()
+        drivePlanned = null; driveTrack.clear(); drivePlans.clear()
+        if (!arrived || planned == null || track.size < 20) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { habits.learn(planned, track, routes, java.time.LocalDate.now(com.vimaps.app.routing.IST_ZONE).toEpochDay()) }
+        }
+    }
+
+    /**
+     * After the options are on screen: if one follows a way you usually take, label it; if none
+     * does but a learnt way fits this trip, ask the router for a route along it and add it as
+     * "Your usual way". Returns the options now on screen.
+     */
+    private suspend fun addUsualWay(plans: List<RoutePlan>, originPlace: Place, dest: Place): List<RoutePlan> {
+        if (!_state.value.settings.preferUsual || plans.isEmpty()) return plans
+        val active = withContext(Dispatchers.Default) { runCatching { habits.active() }.getOrDefault(emptyList()) }
+        if (active.isEmpty()) return plans
+        var result = withContext(Dispatchers.Default) {
+            plans.map { p -> active.firstOrNull { h -> habits.follows(p.base ?: p.route, h) }?.let { p.copy(usual = it.label) } ?: p }
+        }
+        if (result.none { it.usual != null }) {
+            val first = plans.first()
+            val h = withContext(Dispatchers.Default) { habits.candidate(first.base ?: first.route) } ?: return plans
+            val r = withContext(Dispatchers.IO) { runCatching { osrm.routeVia(originPlace.location, listOf(h.mid), dest.location) }.getOrNull() } ?: return plans
+            if (!habits.follows(r, h)) return plans
+            val tiles = bridgesFromTiles?.invoke().orEmpty()
+            val p = withContext(Dispatchers.Default) {
+                buildPlan(originPlace, dest, r, FlyoverDetector.classify(r, FlyoverDetector.stitch(tiles), "map tiles")).copy(usual = h.label)
+            }
+            // A way that's become much slower (roadworks, a new one-way) isn't worth offering.
+            if (p.route.duration > plans.minOf { it.route.duration } * 1.6) return plans
+            result = (result + p).sortedBy { it.route.duration }
+        }
+        val s = _state.value
+        if (s.plans !== plans || s.sheet != Sheet.ROUTE || navigator != null) return s.plans
+        val keepChoice = s.planIndex != pickPlan(plans) // you picked another option meanwhile
+        val pick = if (keepChoice) result.indexOfFirst { it.route === s.plan?.route }.coerceAtLeast(0) else pickPlan(result)
+        _state.update { it.copy(plans = result, planIndex = pick, plan = result[pick]) }
+        if (s.travelMode == TravelMode.DRIVE) send(MapCommand.ShowRoute(result[pick], result - result[pick], fit = false, animate = false))
+        if (result[pick].route !== s.plan?.route) loadExtras(result[pick])
+        return result
+    }
+
+    override fun onTogglePreferUsual() {
+        updateSettings { it.copy(preferUsual = !it.preferUsual) }
+        repick()
+    }
+
+    override fun onForgetLearning() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { roadSpeeds.clear(); habits.clear(); calibration.clear() }
+        }
+        toast("Forgot your road speeds, usual ways and traffic tuning")
     }
 
     /**
@@ -681,7 +773,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
             else com.vimaps.app.routing.LeaveTime.better(raw, leave ?: System.currentTimeMillis(), calibration::factor)
         return RoutePlan(originPlace.location, originPlace.name, dest.location, dest.name, route, flyovers, guidance, narrator.summary(route, flyovers),
             traffic = traffic, base = raw, leaveMillis = leave, toll = com.vimaps.app.routing.Tolls.onRoute(raw),
-            jamMeters = com.vimaps.app.routing.JamSpots.meters(raw), betterLeave = better)
+            jamMeters = com.vimaps.app.routing.JamSpots.meters(raw), betterLeave = better, usual = already?.usual)
     }
 
     private var flyoverJob: Job? = null
@@ -789,12 +881,19 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
             val (r, t) = withTraffic(b)
             planned.copy(route = r, traffic = t, leaveMillis = null, betterLeave = null).also { p -> _state.update { it.copy(plan = p) } }
         } ?: planned
-        if (!resumed) { driveStart = System.currentTimeMillis(); driveMeters = 0.0; driveMax = 0; driveLast = null; cameraWarned = -1.0; parkingLookedUp = false }
+        if (!resumed) {
+            driveStart = System.currentTimeMillis(); driveMeters = 0.0; driveMax = 0; driveLast = null; cameraWarned = -1.0; parkingLookedUp = false
+            driveTrack.clear(); drivePlans.clear(); speedSamples.clear(); samplesRoute = null
+            drivePlanned = plan.base ?: plan.route
+        }
         navigator = Navigator(plan)
         lastProgress = null
         eta = com.vimaps.app.routing.EtaEstimator(plan.route)
         if (!resumed && !plan.walking) {
-            driveEstimate = plan.route.duration / (plan.traffic?.personal ?: 1.0) to com.vimaps.app.routing.Traffic.now().hour
+            // The plain typical-traffic estimate (no tuning from your drives), to learn the hour's correction from.
+            val now = com.vimaps.app.routing.Traffic.now()
+            driveEstimate = (plan.base?.let { com.vimaps.app.routing.Traffic.apply(it, now).first.duration }
+                ?: (plan.route.duration / (plan.traffic?.personal ?: 1.0))) to now.hour
             // After dark, drive with the Night map (easier on the eyes); back to your map after.
             if (SunTimes.isNight(System.currentTimeMillis(), Bengaluru.home.center.lat, Bengaluru.home.center.lon) && _state.value.mode != MapMode.NIGHT_3D) {
                 modeBeforeNav = _state.value.mode
@@ -824,7 +923,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
             _state.value.trip?.let { send(MapCommand.ShowTrip(it)) }
             return
         }
-        if (navigator != null) recordDrive(arrived = false)
+        if (navigator != null) { recordDrive(arrived = false); learnFromDrive(arrived = false) }
         navigator = null
         driveEstimate = null
         restoreModeAfterNav()
@@ -879,6 +978,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         val offRoute = !rerouting && offRouteDetector.update(pr.offRouteBy, accuracy, heading, pr.routeBearing, speedKmh, now) &&
             now - lastRerouteAt > 12_000
         if (offRoute) lastHeading = heading
+        learnWhileDriving(plan, pr, p, now, offRoute)
         if (!offRoute && pr.remaining < 30) return arrive(plan)
         val extras = _state.value.extras.takeIf { !plan.walking }
         val cam = extras?.nextCamera(pr.travelled)?.let { it - pr.travelled }?.takeIf { it < 800 }
@@ -941,7 +1041,13 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     /** [r] with typical traffic leaving at [millis] (null: now) and your own correction for that hour. */
     private fun withTraffic(r: com.vimaps.app.routing.Route, millis: Long? = null): Pair<com.vimaps.app.routing.Route, com.vimaps.app.routing.TrafficInfo?> {
         val t = millis?.let { com.vimaps.app.routing.istTime(it) } ?: com.vimaps.app.routing.Traffic.now()
-        return com.vimaps.app.routing.Traffic.apply(r, t, calibration.factor(t.hour))
+        val (timed, info) = com.vimaps.app.routing.Traffic.apply(r, t, calibration.factor(t.hour))
+        // Roads you've driven often at this time of day: your own times instead of the city-wide guess.
+        val (own, meters) = runCatching { roadSpeeds.apply(r, timed, t) }.getOrDefault(timed to 0.0)
+        if (meters < 1) return timed to info
+        val extra = own.duration - r.duration
+        return own to (info ?: com.vimaps.app.routing.TrafficInfo(extra, com.vimaps.app.routing.Traffic.hourLabel(t), null, calibration.factor(t.hour)))
+            .copy(extraSec = extra, ownMeters = meters)
     }
 
     /**
@@ -1083,6 +1189,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
 
     private fun arrive(plan: RoutePlan) {
         recordDrive(arrived = true)
+        learnFromDrive(arrived = true)
         // Learn from this drive: actual time against the typical-traffic estimate for the
         // distance really driven (detours included).
         driveEstimate?.let { (est, hour) ->
@@ -1271,7 +1378,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         commuteAt = now
         viewModelScope.launch {
             val r = withContext(Dispatchers.IO) { runCatching { osrm.route(here, target.second.location) }.getOrNull() } ?: return@launch
-            val (timed, _) = withTraffic(r)
+            val (timed, _) = withContext(Dispatchers.Default) { withTraffic(r) }
             val usual = com.vimaps.app.routing.UsualTime.seconds(_state.value.history, if (target.first) "Home" else "Work")
             val via = r.steps.filter { it.distance > 600 }.maxByOrNull { it.distance }?.roadLabel
             _state.update { it.copy(commute = com.vimaps.app.ui.CommuteUi(target.first, target.second, timed.duration, usual, via)) }

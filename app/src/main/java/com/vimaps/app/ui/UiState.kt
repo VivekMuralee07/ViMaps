@@ -257,6 +257,9 @@ interface MapActions {
     fun onRoutePreference(pref: RoutePreference) {}
     fun onToggleAvoidTolls() {}
     fun onToggleAvoidJams() {}
+    fun onTogglePreferUsual() {}
+    /** Forget learnt road speeds, usual ways and traffic tuning. */
+    fun onForgetLearning() {}
     /** Leave now (null), or leave at / arrive by a time. */
     fun onDeparture(d: Departure?) {}
     /** Leave at the suggested quieter time. */

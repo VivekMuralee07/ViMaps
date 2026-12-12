@@ -31,7 +31,7 @@ class OsrmClient(
     fun routes(from: LatLon, to: LatLon, alternatives: Boolean = true, heading: Double? = null, arriveLeft: Boolean = false): List<Route> {
         val url = String.format(
             Locale.US,
-            "%s/route/v1/%s/%.6f,%.6f;%.6f,%.6f?steps=true&overview=full&geometries=geojson&annotations=nodes&alternatives=%s",
+            "%s/route/v1/%s/%.6f,%.6f;%.6f,%.6f?steps=true&overview=full&geometries=geojson&annotations=nodes,duration&alternatives=%s",
             baseUrl, profile, from.lon, from.lat, to.lon, to.lat, if (alternatives) "3" else "false",
         ) + (heading?.let { String.format(Locale.US, "&bearings=%d,60;", ((it % 360 + 360) % 360).toInt()) } ?: "") +
             (if (arriveLeft && profile == "driving") "&approaches=;opposite" else "")
@@ -41,6 +41,22 @@ class OsrmClient(
                 resp.body?.string() ?: throw IOException("Empty routing response")
             }
         return parseAll(body)
+    }
+
+    /**
+     * One route from [from] to [to] passing through [via] (without stopping there: the via point
+     * doesn't split the directions), e.g. to follow a road you usually take.
+     */
+    fun routeVia(from: LatLon, via: List<LatLon>, to: LatLon): Route {
+        val pts = (listOf(from) + via + to).joinToString(";") { String.format(Locale.US, "%.6f,%.6f", it.lon, it.lat) }
+        val url = "$baseUrl/route/v1/$profile/$pts?steps=true&overview=full&geometries=geojson&annotations=nodes,duration" +
+            "&continue_straight=true&waypoints=0;${via.size + 1}"
+        val body = http.newCall(Request.Builder().url(url).header("User-Agent", USER_AGENT).build())
+            .execute().use { resp ->
+                if (!resp.isSuccessful) throw IOException("Routing server returned HTTP ${resp.code}")
+                resp.body?.string() ?: throw IOException("Empty routing response")
+            }
+        return parseAll(body).first()
     }
 
     companion object {
@@ -71,12 +87,17 @@ class OsrmClient(
             }
             val legs = r.getJSONArray("legs")
             val nodes = ArrayList<Long>()
+            val durations = ArrayList<Double>()
             val steps = ArrayList<RouteStep>()
             var run = 0.0
             for (l in 0 until legs.length()) {
                 val leg = legs.getJSONObject(l)
                 leg.optJSONObject("annotation")?.optJSONArray("nodes")?.let { arr ->
-                    for (i in 0 until arr.length()) nodes += arr.getLong(i)
+                    // Legs share their joining node: don't count it twice.
+                    for (i in 0 until arr.length()) if (i > 0 || nodes.isEmpty() || nodes.last() != arr.getLong(0)) nodes += arr.getLong(i)
+                }
+                leg.optJSONObject("annotation")?.optJSONArray("duration")?.let { arr ->
+                    for (i in 0 until arr.length()) durations += arr.getDouble(i)
                 }
                 val s = leg.getJSONArray("steps")
                 for (i in 0 until s.length()) {
@@ -91,6 +112,7 @@ class OsrmClient(
                 distance = r.getDouble("distance"),
                 duration = r.getDouble("duration"),
                 steps = steps,
+                edgeDurations = if (durations.size == geometry.size - 1) durations else emptyList(),
             )
         }
 

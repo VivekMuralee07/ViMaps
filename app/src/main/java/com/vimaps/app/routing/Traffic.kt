@@ -15,11 +15,15 @@ data class TrafficInfo(
     val worstSpot: String?,
     /** Correction learnt from your own drives at this hour (1 = none yet). */
     val personal: Double = 1.0,
+    /** Metres of the route timed from your own past drives on those roads. */
+    val ownMeters: Double = 0.0,
 ) {
     val label: String get() = buildString {
-        append("Includes typical $hourLabel traffic (+${Geo.formatDuration(extraSec)})")
+        if (extraSec >= 60) append("Includes typical $hourLabel traffic (+${Geo.formatDuration(extraSec)})")
+        else append("Typical $hourLabel traffic")
         worstSpot?.let { append(" · slowest near $it") }
-        if (personal != 1.0) append(" · tuned to your drives")
+        if (ownMeters >= 500) append(" · ${Geo.formatDistance(ownMeters)} timed from your drives")
+        else if (personal != 1.0) append(" · tuned to your drives")
     }
 }
 
@@ -66,6 +70,10 @@ object Traffic {
 
     fun now(): LocalDateTime = LocalDateTime.now(ZoneId.of("Asia/Kolkata"))
 
+    /** "6 pm", "noon"… */
+    fun hourLabel(t: LocalDateTime): String =
+        when (val h = t.hour % 12) { 0 -> if (t.hour < 12) "midnight" else "noon"; else -> "$h ${if (t.hour < 12) "am" else "pm"}" }
+
     /** [route] with traffic-scaled step and total times, and what was added (null if under 2 minutes). */
     fun apply(route: Route, t: LocalDateTime = now(), personal: Double = 1.0): Pair<Route, TrafficInfo?> {
         val hour = hourFactor(t)
@@ -90,7 +98,7 @@ object Traffic {
         val newDuration = route.duration * total / before
         val extra = newDuration - route.duration
         if (extra < 120 && personal == 1.0) return route to null
-        val label = when (val h = t.hour % 12) { 0 -> if (t.hour < 12) "midnight" else "noon"; else -> "$h ${if (t.hour < 12) "am" else "pm"}" }
+        val label = hourLabel(t)
         val worst = spotMeters.maxByOrNull { it.value }?.key?.takeIf { hour >= 1.3 }
         return route.copy(steps = steps, duration = newDuration) to TrafficInfo(extra, label, worst, personal)
     }

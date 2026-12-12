@@ -41,6 +41,11 @@ class TrafficCalibration(private val file: File?) {
         save()
     }
 
+    fun clear() {
+        ratio.fill(1.0); count.fill(0)
+        file?.delete()
+    }
+
     private fun load() {
         val f = file?.takeIf { it.exists() } ?: return
         runCatching {

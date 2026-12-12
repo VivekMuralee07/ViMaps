@@ -39,6 +39,8 @@ data class Route(
     val distance: Double,
     val duration: Double,
     val steps: List<RouteStep>,
+    /** The router's empty-road seconds for each piece of [geometry] (size - 1 values; may be empty). */
+    val edgeDurations: List<Double> = emptyList(),
 ) {
     val cumulative: DoubleArray by lazy { Geo.cumulative(geometry) }
 }
@@ -103,6 +105,8 @@ data class RoutePlan(
     val jamMeters: Double = 0.0,
     /** A departure soon that would save a fair bit of time. */
     val betterLeave: LeaveTime.Better? = null,
+    /** Set when this option follows a way you usually take instead of the suggested one. */
+    val usual: String? = null,
 )
 
 /** Metres of the route that run on top of flyovers. */
@@ -114,7 +118,11 @@ object RouteChoice {
     /** Jam spots are avoided only by routes costing at most this much more time. */
     const val JAM_DETOUR_SEC = 300.0
 
-    fun preferred(plans: List<RoutePlan>, pref: com.vimaps.app.data.RoutePreference, avoidTolls: Boolean = false, avoidJams: Boolean = false): Int {
+    /** Your usual way is chosen over the quickest option if it costs at most this much more (or 15%). */
+    const val USUAL_EXTRA_SEC = 300.0
+
+    fun preferred(plans: List<RoutePlan>, pref: com.vimaps.app.data.RoutePreference, avoidTolls: Boolean = false, avoidJams: Boolean = false,
+        preferUsual: Boolean = false): Int {
         if (plans.isEmpty()) return 0
         // Avoid tolls: only toll-free options, if there are any.
         var ok = plans.indices.filter { !avoidTolls || plans[it].toll == null }.ifEmpty { plans.indices.toList() }
@@ -126,6 +134,10 @@ object RouteChoice {
             if (least < near.maxOf { plans[it].jamMeters } - 200) ok = near.filter { plans[it].jamMeters <= least + 200 }
         }
         val fastest = ok.minOf { plans[it].route.duration }
+        if (preferUsual && pref == com.vimaps.app.data.RoutePreference.FASTEST) {
+            ok.filter { plans[it].usual != null && plans[it].route.duration <= fastest + maxOf(USUAL_EXTRA_SEC, fastest * 0.15) }
+                .minByOrNull { plans[it].route.duration }?.let { return it }
+        }
         val idx = when (pref) {
             com.vimaps.app.data.RoutePreference.FASTEST -> ok.minByOrNull { plans[it].route.duration }
             // Only consider alternatives that cost at most 25% extra time, so a preference never picks a silly detour.
