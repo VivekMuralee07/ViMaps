@@ -29,7 +29,7 @@ class RoadSpeeds(private val file: File?) {
 
     /** Learns from driving [route] (positions along it over time, in [samples]) starting around [t]. */
     @Synchronized
-    fun record(route: Route, samples: List<Sample>, t: LocalDateTime, save: Boolean = true): Int {
+    fun record(route: Route, samples: List<Sample>, t: LocalDateTime, save: Boolean = true, edgeSkip: Double = 100.0): Int {
         if (!usable(route) || samples.size < 2) return 0
         // Along-route distance only goes forward; drop the jitter.
         val s = ArrayList<Sample>()
@@ -51,8 +51,8 @@ class RoadSpeeds(private val file: File?) {
         var learnt = 0
         for (i in 0 until route.geometry.size - 1) {
             val d0 = cum[i]; val d1 = cum[i + 1]
-            // The first and last 100 m are getting going and parking.
-            if (d0 < 100 || d1 > route.distance - 100 || d1 - d0 < 3) continue
+            // The first and last 100 m of a drive are getting going and parking.
+            if (d0 < edgeSkip || d1 > route.distance - edgeSkip || d1 - d0 < 3) continue
             val osrm = route.edgeDurations[i]
             if (osrm < 0.3) continue
             val t0 = timeAt(d0) ?: continue

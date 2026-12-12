@@ -33,6 +33,8 @@ data class Settings(
     val avoidJams: Boolean = false,
     /** Offer and prefer the ways you usually drive (learnt from your trips). */
     val preferUsual: Boolean = true,
+    /** Learn road speeds from every drive, even without directions (background service). */
+    val learnAllDrives: Boolean = false,
 )
 
 /** A finished drive, for the trip history. */
@@ -67,6 +69,7 @@ class SavedStore(private val prefs: SharedPreferences) {
         avoidTolls = prefs.getBoolean("avoidTolls", false),
         avoidJams = prefs.getBoolean("avoidJams", false),
         preferUsual = prefs.getBoolean("preferUsual", true),
+        learnAllDrives = prefs.getBoolean("learnAllDrives", false),
     )
 
     fun loadHistory(): List<TripRecord> = runCatching { decodeHistory(prefs.getString(KEY_HISTORY, null)) }.getOrDefault(emptyList())
@@ -82,6 +85,7 @@ class SavedStore(private val prefs: SharedPreferences) {
         .putBoolean("avoidTolls", s.avoidTolls)
         .putBoolean("avoidJams", s.avoidJams)
         .putBoolean("preferUsual", s.preferUsual)
+        .putBoolean("learnAllDrives", s.learnAllDrives)
         .apply()
 
     companion object {

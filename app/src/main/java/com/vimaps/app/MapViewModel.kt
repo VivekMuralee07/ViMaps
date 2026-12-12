@@ -138,6 +138,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
                 saved = store.load(), settings = store.loadSettings(), history = store.loadHistory(),
             )
         }
+        // "Learn from all my drives": keep the learning service running while it's on.
+        if (_state.value.settings.learnAllDrives) com.vimaps.app.learn.DriveLearningService.start(app)
+        viewModelScope.launch {
+            com.vimaps.app.learn.LearningStore.stopped.collect { _state.update { it.copy(settings = it.settings.copy(learnAllDrives = false)) } }
+        }
         // Daylight shading follows the real sun.
         viewModelScope.launch {
             while (true) {
@@ -662,7 +667,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
 
     // ------------------------------------------------------- learning from your drives
 
-    private val roadSpeeds by lazy { com.vimaps.app.routing.RoadSpeeds(java.io.File(getApplication<Application>().filesDir, "road-speeds.json")) }
+    private val roadSpeeds get() = com.vimaps.app.learn.LearningStore.roadSpeeds(getApplication())
     private val habits by lazy { com.vimaps.app.routing.RouteHabits(java.io.File(getApplication<Application>().filesDir, "route-habits.json")) }
     /** Where you actually drove (points about 25 m apart), the route first suggested, and the routes followed. */
     private val driveTrack = ArrayList<LatLon>()
@@ -740,6 +745,14 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         return result
     }
 
+    override fun onToggleLearnAllDrives() {
+        updateSettings { it.copy(learnAllDrives = !it.learnAllDrives) }
+        if (_state.value.settings.learnAllDrives) {
+            com.vimaps.app.learn.DriveLearningService.start(getApplication())
+            toast("ViMaps will learn road speeds from your drives, on this phone only")
+        } else com.vimaps.app.learn.DriveLearningService.stop(getApplication())
+    }
+
     override fun onTogglePreferUsual() {
         updateSettings { it.copy(preferUsual = !it.preferUsual) }
         repick()
@@ -748,6 +761,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
     override fun onForgetLearning() {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { roadSpeeds.clear(); habits.clear(); calibration.clear() }
+            com.vimaps.app.learn.LearningStore.pendingDir(getApplication()).listFiles()?.forEach { it.delete() }
+            _state.update { it.copy(learntStretches = 0) }
         }
         toast("Forgot your road speeds, usual ways and traffic tuning")
     }
@@ -1493,10 +1508,10 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
         metroLoading = true
         viewModelScope.launch {
             val cached = withContext(Dispatchers.IO) { metroRepo.cached() }
-            if (cached != null) { _state.update { it.copy(metro = cached) }; computeTrip() }
+            if (cached != null) { _state.update { it.copy(metro = cached) }; computeTrip(); noteStations(cached) }
             if (cached == null || metroRepo.isStale()) {
                 val r = withContext(Dispatchers.IO) { runCatching { metroRepo.fetch() } }
-                r.onSuccess { net -> if (!net.isEmpty) { _state.update { it.copy(metro = net) }; computeTrip() } }
+                r.onSuccess { net -> if (!net.isEmpty) { _state.update { it.copy(metro = net) }; computeTrip(); noteStations(net) } }
                 if (_state.value.metro == null) computeTrip(failed = true)
             }
             metroLoading = false
@@ -1645,8 +1660,16 @@ class MapViewModel(app: Application) : AndroidViewModel(app), MapActions {
 
     // ------------------------------------------------------------- updates
 
+    private fun noteStations(net: com.vimaps.app.data.MetroNetwork) {
+        com.vimaps.app.learn.LearningStore.metroStations = net.stations.map { it.location }
+    }
+
     override fun onOpenAbout() {
         _state.update { it.copy(showAbout = true, searchActive = false) }
+        viewModelScope.launch {
+            val n = withContext(Dispatchers.IO) { runCatching { roadSpeeds.size }.getOrDefault(0) }
+            _state.update { it.copy(learntStretches = n) }
+        }
         if (_state.value.offline.phase != com.vimaps.app.map.OfflinePhase.DOWNLOADING) offline.refresh()
     }
 

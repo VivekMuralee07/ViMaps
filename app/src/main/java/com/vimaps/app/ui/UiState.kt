@@ -202,6 +202,8 @@ data class UiState(
     val commute: CommuteUi? = null,
     /** Parking near the destination, offered as you get close. */
     val parking: com.vimaps.app.data.Eatery? = null,
+    /** Road stretches with speeds learnt from your drives (shown in settings). */
+    val learntStretches: Int = 0,
 ) {
     /** What the From field shows: the chosen start, your GPS position, or the fallback start. */
     val originLabel: String
@@ -258,6 +260,7 @@ interface MapActions {
     fun onToggleAvoidTolls() {}
     fun onToggleAvoidJams() {}
     fun onTogglePreferUsual() {}
+    fun onToggleLearnAllDrives() {}
     /** Forget learnt road speeds, usual ways and traffic tuning. */
     fun onForgetLearning() {}
     /** Leave now (null), or leave at / arrive by a time. */
