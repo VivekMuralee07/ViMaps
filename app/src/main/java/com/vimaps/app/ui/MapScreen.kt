@@ -1001,6 +1001,10 @@ private fun RouteSheet(state: UiState, actions: MapActions) {
                         color = VM.Text, style = MaterialTheme.typography.labelMedium)
                 }
             }
+            plan.usual?.let { u ->
+                Text(u.replaceFirstChar { it.uppercase() } + ", learnt from your drives", color = VM.Teal,
+                    style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
+            }
             plan.toll?.let { toll ->
                 Text(
                     "Uses a toll road: $toll" + if (state.settings.avoidTolls) " (no toll-free option found)" else "",
@@ -1291,6 +1295,7 @@ private fun RouteOptions(state: UiState, actions: MapActions) {
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         ToggleChip("Avoid tolls", state.settings.avoidTolls, actions::onToggleAvoidTolls)
         ToggleChip("Fewer jams", state.settings.avoidJams, actions::onToggleAvoidJams)
+        ToggleChip("My usual roads", state.settings.preferUsual, actions::onTogglePreferUsual)
     }
     Spacer(Modifier.height(8.dp))
     val fastest = state.plans.minOf { it.route.duration }
@@ -1319,6 +1324,7 @@ private fun RouteOptionCard(p: RoutePlan, selected: Boolean, fastest: Boolean, o
         val via = p.route.steps.filter { it.distance > 600 }.maxByOrNull { it.distance }?.roadLabel
         if (via != null) Text("via $via", color = VM.TextFaint, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (p.toll != null) Text("₹ Toll road", color = VM.Amber, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        if (p.usual != null) Text("★ Your usual way", color = VM.Teal, style = MaterialTheme.typography.labelSmall, maxLines = 1)
     }
 }
 
@@ -2020,8 +2026,14 @@ private fun TripHistory(state: UiState, actions: MapActions) {
             }
         }
     }
-    Text("Clear history", color = VM.Teal, style = MaterialTheme.typography.labelMedium,
-        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = actions::onClearHistory).padding(vertical = 8.dp, horizontal = 4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Clear history", color = VM.Teal, style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = actions::onClearHistory).padding(vertical = 8.dp, horizontal = 4.dp))
+        Text("Forget learnt roads", color = VM.Teal, style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = actions::onForgetLearning).padding(vertical = 8.dp, horizontal = 4.dp))
+    }
+    Text("ViMaps learns your own speeds on the roads you drive and the ways you prefer, on this phone only.",
+        color = VM.TextFaint, style = MaterialTheme.typography.labelSmall)
 }
 
 @Composable

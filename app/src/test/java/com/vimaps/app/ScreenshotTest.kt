@@ -174,6 +174,19 @@ class ScreenshotTest {
         )
     }
 
+    /** A way learnt from your drives, offered and chosen as "Your usual way". */
+    @Test fun usualWay() {
+        val base = flyoverPlan()
+        val usual = base.copy(route = base.route.copy(duration = base.route.duration * 1.12, distance = base.route.distance * 0.97),
+            usual = "your usual way via Begur Road",
+            traffic = com.vimaps.app.routing.TrafficInfo(11 * 60.0, "6 pm", "Silk Board", ownMeters = 6_400.0))
+        shot(
+            "31_usual_way", "route_photo_3d",
+            UiState(showSplash = false, sheet = Sheet.ROUTE, plan = usual, plans = listOf(base, usual), planIndex = 1, selectedPlace = ecity, origin = silk,
+                clockMillis = 1_796_820_900_000L),
+        )
+    }
+
     @Test fun commuteCard() {
         val home = Bengaluru.places.first { it.name == "Jayanagar 4th Block" }
         shot("29_commute", "city_3d", UiState(showSplash = false, mode = MapMode.CITY_3D, nearbyMetro = nearbyMetro(),
